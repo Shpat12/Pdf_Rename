@@ -29,7 +29,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Herën e parë RapidOCR shkarkon modelet OCR (~15 MB, duhet internet). Pas kësaj punon pa internet.
+Herën e parë RapidOCR shkarkon modelet OCR (~31 MB, duhet internet). Pas kësaj punon pa internet.
 
 **3. Testi**: duhet të shkruajë `OK`:
 
