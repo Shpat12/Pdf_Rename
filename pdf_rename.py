@@ -163,6 +163,11 @@ def make_engine(device: str, threads: int = 1, model: str = "small"):
     """device: cpu | openvino | cuda | dml;  model: small | tiny (PP-OCRv6)."""
     from rapidocr import RapidOCR
     from rapidocr.utils.typings import EngineType, ModelType
+    try:  # fshih paralajmerimet e onnxruntime (p.sh. "No registered plugin EP device ...");
+        import onnxruntime as ort  # pajisjen reale e verifikon active_provider()
+        ort.set_default_logger_severity(3)
+    except Exception:
+        pass
     params = {
         "Global.log_level": "critical",
         "EngineConfig.onnxruntime.intra_op_num_threads": threads,
