@@ -13,7 +13,8 @@ Si punon (nga me e shpejta te me e ngadalta, ndalet sapo gjen numrin):
   5. Nese s'gjendet: OCR ne gjithe faqen.
   6. Zonat ruhen ne ~/.pdf_rename_zonat.json, keshtu edhe fatura e pare e
      ekzekutimit te ardhshem lexohet shpejt (nese zona s'punon: hapat 4-5).
-  7. Verifikim: zona e numrit lexohet perseri e zmadhuar 2x; nese dy leximet
+  7. Verifikim: zona e numrit lexohet perseri e zmadhuar 2x (fillimisht vetem
+     rreshti i numrit, pa detektim; nese s'perputhet, me detektim); nese dy leximet
      nuk perputhen, fatura kopjohet me emrin e vjeter + "_Per_Kontroll"
      (p.sh. "0274807_Per_Kontroll.pdf") per kontroll manual.
 
@@ -152,10 +153,31 @@ def make_engine(threads: int = 1):
 
 
 def run_ocr(engine, img):
-    res = engine(img)
+    # Menyra jepet gjithmone: RapidOCR e mban mend nga thirrja e fundit (p.sh. read_line).
+    res = engine(img, use_det=True, use_cls=True, use_rec=True)
     if res is None or res.txts is None or len(res.txts) == 0:
         return [], [], []
     return list(res.txts), list(res.boxes), list(res.scores)
+
+
+def read_line(engine, img, box, pad_long=0.6, pad_short=0.4, scale=2.0) -> str:
+    """Lexon vetem rreshtin e numrit ne kutine e njohur (pa detektim, ~5x me shpejt).
+    Kutia zgjerohet me shume ne drejtimin e leximit, qe shifrat te mos priten."""
+    H, W = img.shape[:2]
+    bx0, by0, bx1, by1 = box
+    w, h = (bx1 - bx0) * W, (by1 - by0) * H
+    vertical = h > w * 1.5  # faqe e rrotulluar 90/270
+    px, py = (w * pad_short, h * pad_long) if vertical else (w * pad_long, h * pad_short)
+    X0, Y0 = int(max(0, bx0 * W - px)), int(max(0, by0 * H - py))
+    X1, Y1 = int(min(W, bx1 * W + px)), int(min(H, by1 * H + py))
+    crop = img[Y0:Y1, X0:X1]
+    if crop.size == 0:
+        return ""
+    if vertical:
+        crop = np.ascontiguousarray(np.rot90(crop))  # klasifikuesi rregullon 180 gradet
+    crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    res = engine(crop, use_det=False, use_cls=True, use_rec=True)
+    return "".join(res.txts) if res is not None and res.txts else ""
 
 
 # --------------------------------------------------------------------------- #
@@ -254,7 +276,13 @@ class Extractor:
         return num, score, (bx0, by0, bx1, by1)
 
     def _verify(self, img, box, expected):
-        """Lexim i dyte, i pavarur: zona e numrit e zmadhuar 2x."""
+        """Lexim i dyte, i pavarur, ne zonen e numrit te zmadhuar 2x.
+        Fillimisht i shpejte (vetem rreshti i numrit); nese s'perputhet, i plote (me detektim)."""
+        t = read_line(self.engine, img, box)
+        hit = find_number([t])
+        m = None if hit else BARE_RE.search(t.replace(" ", ""))
+        if (hit and hit[0] == expected) or (m and _clean(m) == expected):
+            return True
         H, W = img.shape[:2]
         bx0, by0, bx1, by1 = box
         pw, ph = (bx1 - bx0) * 0.25, (by1 - by0) * 0.6
