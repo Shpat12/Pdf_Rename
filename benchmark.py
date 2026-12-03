@@ -63,7 +63,12 @@ def main():
 
     print(f"{len(files)} fatura | pajisjet: {', '.join(P.DEVICE_LABEL[d] for d in devices)}"
           + (f" | nuk punojne: {', '.join(skipped)}" if skipped else ""))
-    print("Rrotullimi i pare i cdo konfigurimi perfshin ngarkimin e modelit.\n")
+    print("Rrotullimi i pare i cdo konfigurimi perfshin ngarkimin e modelit.")
+    if len(files) < 20:
+        print(f"KUJDES: vetem {len(files)} fatura. Kohet do te dominohen nga ngarkimi i modelit dhe "
+              "kolona 's/fature pa ngarkim' nuk eshte e besueshme. Perdor te pakten 50 fatura "
+              "(mund te jene kopje te te njejtave).")
+    print()
 
     configs = [(d, m, False, files) for d in devices for m in models]
     if args.full_page:
