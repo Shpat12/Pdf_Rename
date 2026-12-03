@@ -31,9 +31,11 @@ Modelet OCR janë brenda, kështu që programi punon pa internet.
 
 1. Hap `PdfRename.exe`.
 2. **Zgjidh...** dosjen me fatura. Dosja e kopjeve plotësohet vetë (`...\renamed`).
-3. **Fillo**. Kartat lart tregojnë sa fatura, sa OK, sa për kontroll dhe sekonda/faturë.
+3. **Fillo**. Kartat lart tregojnë sa fatura, sa OK, sa për kontroll dhe sekonda/faturë
+   (me kohën që mbetet deri në fund, p.sh. `mbeten ≈ 1:05 min`).
    Tabela tregon çdo faturë: numrin, emrin e ri dhe statusin (✔ OK / ⚠ Për kontroll).
-4. Filtri **Të gjitha / OK / Për kontroll** mbi tabelë; **dopio-klik** mbi një rresht hap PDF-në.
+4. Filtri **Të gjitha / OK / Për kontroll** mbi tabelë; **kliko dy herë** mbi një rresht hap PDF-në.
+   **Përfshi edhe nëndosjet**: lexon edhe PDF-të në dosjet brenda dosjes së zgjedhur.
 5. Në fund: **Hap dosjen e kopjeve** ose **Hap raportin (CSV)**.
 
 Çelësi **Tema e errët** lart djathtas ndërron pamjen; programi mban mend temën dhe dosjet e fundit.
@@ -52,7 +54,7 @@ Nëse `.venv` e ke krijuar para dizajnit të ri, instalo një herë paketën e r
 | | |
 |---|---|
 | `NR. 1-2_0274807.pdf` … | faturat e lexuara dhe të verifikuara |
-| `_REVIEW\` | faturat që s'u lexuan me siguri, për kontroll me sy (kopje me emrin origjinal) |
+| `0274807_Per_Kontroll.pdf` … | faturat që s'u lexuan me siguri: kopje me emrin e vjetër + `_Per_Kontroll`, për kontroll me sy |
 | `raporti.csv` | për çdo faturë: numri, emri i ri, statusi, besueshmëria, koha |
 
 Nëse dy fatura kanë të njëjtin numër, e dyta merr ` (2)`. Nëse kopja identike ekziston tashmë,
@@ -81,14 +83,15 @@ python tests\test_find_number.py                 # testi i regex-it -> OK
 3. **Ankora "NR."**: pranohet vetëm numri pas `NR.`, kështu nuk ngatërrohet me `201-85/201241`
    ose me datat. Gabimet tipike të OCR-së (`O→0`, `l→1`, `S→5`, `B→8`) korrigjohen.
 4. **Verifikim i dyfishtë**: zona e numrit lexohet sërish e zmadhuar 2x. Nëse dy leximet s'përputhen,
-   ose besueshmëria është < 0.80, fatura shkon te `_REVIEW` dhe nuk merr emër të gabuar.
+   ose besueshmëria është < 0.80, fatura kopjohet si `emri_Per_Kontroll.pdf` dhe nuk merr emër të gabuar.
+   Arsyeja shfaqet në tabelë dhe te `raporti.csv` (p.sh. `numri nuk u gjet`, `PDF me fjalëkalim: nuk hapet`).
 
 ## 4. Testet dhe matjet
 
 | Testi | Rezultati |
 |---|---|
 | 3 faturat origjinale + 26 variante (rrotullime, anime, zhurmë, JPEG 40, 150 DPI) | 0 gabime |
-| Stres-test me 90 PDF të dëmtuara (72 DPI, JPEG 5, turbullim, zhurmë, 12% kontrast, kombinime) | small: 82 OK, 8 `_REVIEW`, **0 numra të gabuar** |
+| Stres-test me 90 PDF të dëmtuara (72 DPI, JPEG 5, turbullim, zhurmë, 12% kontrast, kombinime) | small: 82 OK, 8 për kontroll, **0 numra të gabuar** |
 | 60 fatura, i7-9700 (8 bërthama), OpenVINO + small | **7.5 s gjithsej** (~0.08 s/faturë pas ngarkimit) |
 
 Krahasimi i motorëve OCR (Tesseract, EasyOCR, PaddleOCR, Florence-2, GOT-OCR, PP-OCR v4/v5/v6) dhe

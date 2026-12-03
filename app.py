@@ -4,7 +4,7 @@ app.py - PDF Rename: programi me dritare (dizajn modern, CustomTkinter).
 
 Zgjidh dosjen me fatura -> "Fillo". Per cdo fature krijohet nje KOPJE me emrin
 e numrit (p.sh. "NR. 1-2_0274807.pdf"). Origjinalet nuk preken kurre.
-Faturat qe s'lexohen me siguri kopjohen te "_REVIEW" per kontroll me sy.
+Faturat qe s'lexohen me siguri kopjohen me emrin e vjeter + "_Per_Kontroll".
 
     python app.py            (ose PdfRename.exe pas build_exe.bat)
 """
@@ -75,14 +75,33 @@ def open_path(path: Path):
 class StatCard(ctk.CTkFrame):
     def __init__(self, master, title, color=None):
         super().__init__(master, fg_color=CARD, corner_radius=14)
-        self.value = ctk.CTkLabel(self, text="-", font=ctk.CTkFont(size=28, weight="bold"),
+        top = ctk.CTkFrame(self, fg_color="transparent")
+        top.pack(fill="x", padx=18, pady=(14, 0))
+        self.value = ctk.CTkLabel(top, text="-", font=ctk.CTkFont(size=28, weight="bold"),
                                   text_color=color or ("#0f172a", "#f8fafc"))
-        self.value.pack(anchor="w", padx=18, pady=(14, 0))
+        self.value.pack(side="left")
+        # Rresht i vogel djathtas (p.sh. estimatori i kohes se mbetur)
+        self.note = ctk.CTkLabel(top, text="", text_color=MUTED, font=ctk.CTkFont(size=12))
+        self.note.pack(side="right", anchor="s", pady=(0, 6))
         ctk.CTkLabel(self, text=title, text_color=MUTED,
                      font=ctk.CTkFont(size=13)).pack(anchor="w", padx=18, pady=(0, 14))
 
-    def set(self, v):
+    def set(self, v, note=None):
         self.value.configure(text=str(v))
+        if note is not None:
+            self.note.configure(text=note)
+
+
+def fmt_time(sec: float) -> str:
+    """12 s / 1:05 min / 1:02:30 h"""
+    sec = max(0, int(round(sec)))
+    if sec < 60:
+        return f"{sec} s"
+    m, s = divmod(sec, 60)
+    if m < 60:
+        return f"{m}:{s:02d} min"
+    h, m = divmod(m, 60)
+    return f"{h}:{m:02d}:{s:02d} h"
 
 
 class App(ctk.CTk):
@@ -97,8 +116,10 @@ class App(ctk.CTk):
         self.q: queue.Queue = queue.Queue()
         self.stop_ev = threading.Event()
         self.worker: threading.Thread | None = None
-        self.rows: list = []          # (row, iid) per filtrin
+        self.rows: list = []          # te gjitha rreshtat (per filtrin)
+        self.iid_row: dict = {}       # rreshti i tabeles -> Row
         self.summary = None
+        self.last_speed = None
         self._build()
         self._style_table()
         self.after(100, self._poll)
@@ -116,7 +137,7 @@ class App(ctk.CTk):
         head.grid(row=0, column=0, sticky="ew", padx=24, pady=(20, 8))
         head.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(head, text="PDF Rename", font=f_title).grid(row=0, column=0, sticky="w")
-        ctk.CTkLabel(head, text="Lexon numrin e faturës dhe krijon kopje me emrin  NR. 1-2_0274807.pdf",
+        ctk.CTkLabel(head, text="Lexon numrin e faturës dhe krijon kopje me emrin Nr. Number.pdf",
                      text_color=MUTED).grid(row=1, column=0, sticky="w")
         self.theme_sw = ctk.CTkSwitch(head, text="Tema e errët", command=self._toggle_theme)
         if ctk.get_appearance_mode() == "Dark":
@@ -165,7 +186,7 @@ class App(ctk.CTk):
             stats.grid_columnconfigure(i, weight=1, uniform="s")
         self.st_total = StatCard(stats, "Fatura")
         self.st_ok = StatCard(stats, "OK", GREEN)
-        self.st_rev = StatCard(stats, "Për kontroll (_REVIEW)", AMBER)
+        self.st_rev = StatCard(stats, "Për kontroll", AMBER)
         self.st_speed = StatCard(stats, "Sekonda / faturë")
         for i, c in enumerate((self.st_total, self.st_ok, self.st_rev, self.st_speed)):
             c.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 6, 0 if i == 3 else 6))
@@ -189,7 +210,7 @@ class App(ctk.CTk):
         th = ctk.CTkFrame(tcard, fg_color="transparent")
         th.grid(row=0, column=0, columnspan=2, sticky="ew", padx=18, pady=(14, 8))
         ctk.CTkLabel(th, text="Rezultatet", font=f_h).pack(side="left")
-        ctk.CTkLabel(th, text="dopio-klik: hap PDF-në", text_color=MUTED).pack(side="left", padx=12)
+        ctk.CTkLabel(th, text="Kliko dy herë: hap PDF-në", text_color=MUTED).pack(side="left", padx=12)
         self.filter = ctk.CTkSegmentedButton(th, values=["Të gjitha", "OK", "Për kontroll"],
                                              fg_color=("#e2e8f0", "#334155"),
                                              selected_color=("#bfdbfe", "#1d4ed8"),
@@ -203,7 +224,7 @@ class App(ctk.CTk):
 
         cols = ("file", "number", "new", "status")
         self.tree = ttk.Treeview(tcard, columns=cols, show="headings", style="App.Treeview")
-        for c, t, w in zip(cols, ("Skedari origjinal", "Numri", "Kopja", "Statusi"), (280, 170, 280, 170)):
+        for c, t, w in zip(cols, ("Skedari origjinal", "Numri", "Kopja", "Statusi"), (220, 230, 340, 130)):
             self.tree.heading(c, text=t, anchor="w")
             self.tree.column(c, width=w, anchor="w")
         self.tree.grid(row=1, column=0, sticky="nsew", padx=(18, 0), pady=(0, 18))
@@ -281,10 +302,22 @@ class App(ctk.CTk):
         out = self._out_path()
         if not sel or not out:
             return
-        _file, _num, new, status = self.tree.item(sel[0], "values")
-        p = (out / new) if "OK" in status else (out / "_REVIEW" / new)
+        r = self.iid_row.get(sel[0])
+        if r is None:
+            return
+        p = out / self._copy_name(r)
         if p.exists():
             open_path(p)
+        else:
+            messagebox.showinfo(APP_NAME, f"Kopja nuk gjendet më:\n{p}")
+
+    @staticmethod
+    def _copy_name(r) -> str:
+        """Emri i kopjes; kur kopja ekzistonte nga nje ekzekutim i meparshem, emri i pritur."""
+        if r.new_name != "(ekziston)":
+            return r.new_name
+        import pdf_rename as P
+        return P.to_filename(r.number, "NR. ", "_") if r.status == "OK" else P.review_name(Path(r.file))
 
     def _start(self):
         src = Path(self.in_var.get().strip())
@@ -298,8 +331,10 @@ class App(ctk.CTk):
 
         self.tree.delete(*self.tree.get_children())
         self.rows.clear()
+        self.iid_row.clear()
+        self.last_speed = None
         for c in (self.st_total, self.st_ok, self.st_rev, self.st_speed):
-            c.set("-")
+            c.set("-", note="")
         self.prog.set(0)
         self.status.configure(text="Duke ngarkuar modelin OCR...")
         self.start_btn.configure(state="disabled")
@@ -330,6 +365,8 @@ class App(ctk.CTk):
                                     on_start=lambda n, dev, w, th: self.q.put(("start", n, dev)),
                                     on_result=on_result, should_stop=self.stop_ev.is_set)
             self.q.put(("done", summ))
+        except ValueError as e:
+            self.q.put(("error", str(e), ""))
         except Exception as e:  # noqa: BLE001
             self.q.put(("error", f"{type(e).__name__}: {e}", traceback.format_exc()))
 
@@ -345,10 +382,14 @@ class App(ctk.CTk):
         else:
             num = r.error or "numri nuk u gjet"
         st = "✔  OK" if r.status == "OK" else "⚠  Për kontroll"
-        return self.tree.insert("", "end", values=(r.file, num, r.new_name, st), tags=(r.status,))
+        new = r.new_name if r.new_name != "(ekziston)" else f"{self._copy_name(r)}  (ekzistonte)"
+        iid = self.tree.insert("", "end", values=(r.file, num, new, st), tags=(r.status,))
+        self.iid_row[iid] = r
+        return iid
 
     def _refilter(self):
         self.tree.delete(*self.tree.get_children())
+        self.iid_row.clear()
         for r in self.rows:
             if self._visible(r.status):
                 self._insert(r)
@@ -365,6 +406,7 @@ class App(ctk.CTk):
                     self.st_ok.set(0)
                     self.st_rev.set(0)
                     self.status.configure(text=f"{n} fatura  ·  {dev}  ·  duke filluar...")
+                    self.st_speed.set("-", note="duke llogaritur...")
                 elif kind == "row":
                     _, r, i, n, speed = msg
                     self.rows.append(r)
@@ -374,15 +416,19 @@ class App(ctk.CTk):
                     self.st_ok.set(ok)
                     self.st_rev.set(len(self.rows) - ok)
                     if speed is not None:
-                        self.st_speed.set(f"{speed:.2f}")
+                        self.last_speed = speed
+                        left = (n - i) * speed
+                        self.st_speed.set(f"{speed:.2f}",
+                                          note=f"mbeten ≈ {fmt_time(left)}" if i < n else "")
                     self.prog.set(i / n)
                     self.status.configure(text=f"{i} / {n} fatura")
                 elif kind == "done":
                     self._finish(msg[1])
                 elif kind == "error":
                     self._reset_buttons()
-                    self.status.configure(text="Gabim.")
-                    messagebox.showerror(APP_NAME, f"{msg[1]}\n\n{msg[2][-1500:]}")
+                    self.status.configure(text="Gabim: " + msg[1])
+                    self.st_speed.set("-", note="")
+                    messagebox.showerror(APP_NAME, f"{msg[1]}\n\n{msg[2][-1500:]}".strip())
         except queue.Empty:
             pass
         self.after(100, self._poll)
@@ -395,6 +441,9 @@ class App(ctk.CTk):
             return
         done = s.ok + s.review
         self.prog.set(done / s.total)
+        # Shpejtesia pa ngarkimin e modelit (nese ka >1 fature), ndryshe koha totale / fature.
+        speed = self.last_speed if self.last_speed is not None else s.seconds / max(done, 1)
+        self.st_speed.set(f"{speed:.2f}" if done else "-", note=f"gjithsej {fmt_time(s.seconds)}")
         txt = (f"Përfundoi: {s.ok} OK, {s.review} për kontroll  ·  {s.seconds:.1f} s gjithsej  ·  "
                f"{s.device}")
         if s.stopped:

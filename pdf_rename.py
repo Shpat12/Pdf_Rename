@@ -12,7 +12,8 @@ Si punon (nga me e shpejta te me e ngadalta, ndalet sapo gjen numrin):
      gjithmone ne njeren ane, pavaresisht rrotullimit te skanerit).
   5. Nese s'gjendet: OCR ne gjithe faqen.
   6. Verifikim: zona e numrit lexohet perseri e zmadhuar 2x; nese dy leximet
-     nuk perputhen, fatura shkon ne dosjen _REVIEW per kontroll manual.
+     nuk perputhen, fatura kopjohet me emrin e vjeter + "_Per_Kontroll"
+     (p.sh. "0274807_Per_Kontroll.pdf") per kontroll manual.
 
 Origjinalet nuk preken kurre: cdo fature KOPJOHET me emrin e ri.
 
@@ -259,9 +260,23 @@ def run_ocr(engine, img):
 # --------------------------------------------------------------------------- #
 # Leximi i PDF-se
 # --------------------------------------------------------------------------- #
+class PdfOpenError(Exception):
+    """PDF-ja nuk hapet; mesazhi eshte gati per perdoruesin."""
+
+
 def load_page(path: Path, render_dpi: int = 200):
-    """Kthen (teksti_i_shtreses, imazhi_BGR)."""
-    with pymupdf.open(path) as doc:
+    """Kthen (teksti_i_shtreses, imazhi_BGR). PdfOpenError nese PDF-ja s'hapet."""
+    try:
+        doc = pymupdf.open(path)
+    except Exception as e:
+        raise PdfOpenError("PDF e dëmtuar: nuk hapet") from e
+    if doc.needs_pass:
+        doc.close()
+        raise PdfOpenError("PDF me fjalëkalim: nuk hapet")
+    if doc.page_count == 0:
+        doc.close()
+        raise PdfOpenError("PDF e dëmtuar: nuk ka faqe")
+    with doc:
         page = doc[0]
         text = page.get_text("text") or ""
         img = None
@@ -371,6 +386,9 @@ class Extractor:
         try:
             try:
                 text, img = page if page is not None else load_page(path)
+            except PdfOpenError as e:
+                r.error = str(e)
+                return r
             except Exception:  # noqa: BLE001
                 r.error = "PDF e dëmtuar: nuk hapet"
                 return r
@@ -459,6 +477,14 @@ def unique_target(target: Path, src: Path) -> Path | None:
         k += 1
 
 
+REVIEW_SUFFIX = "_Per_Kontroll"
+
+
+def review_name(src: Path) -> str:
+    """Fatura e palexuar mban emrin e vjeter + "_Per_Kontroll": 0274807.pdf -> 0274807_Per_Kontroll.pdf"""
+    return f"{src.stem}{REVIEW_SUFFIX}{src.suffix}"
+
+
 def place(src: Path, dst_dir: Path, name: str, dry: bool = False) -> str:
     """KOPJON src te dst_dir/name (origjinali nuk preket kurre)."""
     if not dry:
@@ -510,6 +536,9 @@ def run_files(files, device="openvino", model="small", workers=1, threads=1,
                     q.append((nxt, pre.submit(load_page, nxt)))
                 try:
                     page = fut.result()
+                except PdfOpenError as e:
+                    yield Result(src=str(f), error=str(e))
+                    continue
                 except Exception:  # noqa: BLE001
                     yield Result(src=str(f), error="PDF e dëmtuar: nuk hapet")
                     continue
@@ -550,9 +579,21 @@ class Summary:
     seconds: float = 0.0
     device: str = ""
     output: Path | None = None
-    review_dir: Path | None = None
     report: Path | None = None
     stopped: bool = False
+
+
+def _is_output(f: Path, base: Path, out: Path) -> bool:
+    """True per kopjet e krijuara nga programi (mos i lexo perseri me "nendosjet"):
+    dosja e kopjeve aktuale, ose cdo nendosje me raporti.csv (kopje nga nje ekzekutim i meparshem)."""
+    if out.resolve() in f.resolve().parents or "_REVIEW" in f.parts:
+        return True
+    d = f.parent
+    while d != base and base in d.parents:
+        if (d / "raporti.csv").exists():
+            return True
+        d = d.parent
+    return False
 
 
 def process_folder(input_path, output=None, recursive=False, device="auto", model="small",
@@ -565,9 +606,8 @@ def process_folder(input_path, output=None, recursive=False, device="auto", mode
     if out.resolve() == base.resolve():
         raise ValueError("Dosja e daljes duhet te jete ndryshe nga dosja e faturave "
                          "(origjinalet nuk preken, krijohen kopje).")
-    files = [f for f in files if out.resolve() not in f.resolve().parents and "_REVIEW" not in f.parts]
-    review = out / "_REVIEW"
-    summ = Summary(total=len(files), output=out, review_dir=review)
+    files = [f for f in files if not _is_output(f, base, out)]
+    summ = Summary(total=len(files), output=out)
     if not files:
         return summ
 
@@ -587,7 +627,7 @@ def process_folder(input_path, output=None, recursive=False, device="auto", mode
                 new = place(p, out, to_filename(res.number, prefix, sep), dry_run)
                 status = "OK"
             else:
-                new = place(p, review, p.name, dry_run)
+                new = place(p, out, review_name(p), dry_run)
                 status = "REVIEW"
             row = Row(p.name, res.number or "", new, status, res.method, round(res.score, 4),
                       round(res.seconds, 3), res.error)
@@ -719,7 +759,7 @@ def main(argv=None):
     if not s.total:
         print("S'ka PDF per te perpunuar.")
         return 1
-    print(f"\nPerfundoi: {s.ok}/{s.total} OK, {s.review} per kontroll ne '{s.review_dir}'. "
+    print(f"\nPerfundoi: {s.ok}/{s.total} OK, {s.review} per kontroll (*{REVIEW_SUFFIX}.pdf). "
           f"Koha: {s.seconds:.1f}s ({s.seconds / s.total:.2f}s/fature)")
     print(f"Kopjet: {s.output}")
     return 0 if s.ok == s.total else 2
