@@ -27,6 +27,10 @@ Dosjen `dist\PdfRename` mund ta kopjosh në çdo PC me Windows, pa Python.
 
 * **Përfshi edhe nëndosjet**: lexon edhe PDF-të në dosjet brenda dosjes së zgjedhur.
 * Nëse dy fatura kanë të njëjtin numër, e dyta merr ` (2)`. Kopjet që ekzistojnë nuk kopjohen sërish.
+* Programi mban mend ku ishte numri në faqe (`%USERPROFILE%\.pdf_rename_zonat.json`), kështu edhe
+  fatura e parë e punës së ardhshme lexohet shpejt. Nëse aty s'e gjen, kërkon në anët dhe në gjithë faqen.
+  Fshirja e këtij skedari s'prish asgjë: programi e mëson zonën sërish.
+* Shpejtësia: ~0.08 s/faturë në i7-9700 (8 bërthama): 400 fatura ≈ 35 s, 600 fatura ≈ 50 s.
 
 ## Skedarët
 

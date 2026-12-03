@@ -11,7 +11,9 @@ Si punon (nga me e shpejta te me e ngadalta, ndalet sapo gjen numrin):
   4. Nese s'gjendet: OCR ne 4 shiritat anesore te faqes (koka e fatures eshte
      gjithmone ne njeren ane, pavaresisht rrotullimit te skanerit).
   5. Nese s'gjendet: OCR ne gjithe faqen.
-  6. Verifikim: zona e numrit lexohet perseri e zmadhuar 2x; nese dy leximet
+  6. Zonat ruhen ne ~/.pdf_rename_zonat.json, keshtu edhe fatura e pare e
+     ekzekutimit te ardhshem lexohet shpejt (nese zona s'punon: hapat 4-5).
+  7. Verifikim: zona e numrit lexohet perseri e zmadhuar 2x; nese dy leximet
      nuk perputhen, fatura kopjohet me emrin e vjeter + "_Per_Kontroll"
      (p.sh. "0274807_Per_Kontroll.pdf") per kontroll manual.
 
@@ -29,6 +31,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import json
 import logging
 import os
 import re
@@ -207,6 +210,7 @@ class Result:
     verified: bool = False
     seconds: float = 0.0
     error: str = ""
+    box: tuple | None = None  # zona e numrit (x0,y0,x1,y1, 0..1) per kujtesen
 
 
 @dataclass
@@ -269,13 +273,8 @@ class Extractor:
             return False
         return hit[0] == expected
 
-    def _remember(self, box, keep: int = 4):
-        """Ruan zonen e numrit (me e reja ne fillim; nje per cdo orientim/shabllon)."""
-        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-        self.rois = [b for b in self.rois
-                     if not (b[0] - .05 <= cx <= b[2] + .05 and b[1] - .05 <= cy <= b[3] + .05)]
-        self.rois.insert(0, box)
-        del self.rois[keep:]
+    def _remember(self, box):
+        remember(self.rois, box)
 
     def extract(self, path: Path, page=None) -> Result:
         t0 = time.perf_counter()
@@ -314,7 +313,7 @@ class Extractor:
                 return r
 
             num, score, box = found
-            r.number, r.score = num, score
+            r.number, r.score, r.box = num, score, tuple(float(v) for v in box)
             self._remember(box)
             self._hits[r.method] = self._hits.get(r.method, 0) + 1
             r.verified = self._verify(img, box, num) if self.verify else True
@@ -330,14 +329,51 @@ class Extractor:
         return r
 
 
+def remember(rois: list, box, keep: int = 4):
+    """Ruan zonen e numrit (me e reja ne fillim; nje per cdo orientim/shabllon)."""
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    rois[:] = [b for b in rois
+               if not (b[0] - .05 <= cx <= b[2] + .05 and b[1] - .05 <= cy <= b[3] + .05)]
+    rois.insert(0, tuple(box))
+    del rois[keep:]
+
+
+# Kujtesa e zonave ndermjet ekzekutimeve: fatura e pare e punes se ardhshme lexohet
+# menjehere ne zonen e njohur; nese s'e gjen aty, vazhdon si zakonisht (anet, faqja).
+ZONES_FILE = Path.home() / ".pdf_rename_zonat.json"
+_SIDES = ("top", "right", "left", "bottom")
+
+
+def load_zones(path: Path = ZONES_FILE):
+    """(zonat, numerimi_i_aneve); bosh nese skedari mungon ose eshte i demtuar."""
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        rois = [tuple(float(v) for v in b) for b in d.get("zonat", [])][:4]
+        if not all(len(b) == 4 and all(-0.5 <= v <= 1.5 for v in b) for b in rois):
+            return [], {}
+        hits = {k: int(v) for k, v in d.get("anet", {}).items() if k in _SIDES}
+        return rois, hits
+    except Exception:
+        return [], {}
+
+
+def save_zones(rois, hits, path: Path = ZONES_FILE):
+    try:
+        path.write_text(json.dumps({"zonat": [list(b) for b in rois], "anet": hits}, indent=1),
+                        encoding="utf-8")
+    except Exception:
+        pass
+
+
 # Worker globals (nje motor OCR per proces)
 _EX: Extractor | None = None
 
 
-def _init_worker(threads, verify, min_score):
+def _init_worker(threads, verify, min_score, rois=(), hits=None):
     global _EX
     cv2.setNumThreads(1)
-    _EX = Extractor(make_engine(threads), verify=verify, min_score=min_score)
+    _EX = Extractor(make_engine(threads), rois=list(rois), _hits=dict(hits or {}),
+                    verify=verify, min_score=min_score)
 
 
 def _work(path: str) -> Result:
@@ -402,9 +438,9 @@ def plan_workers(n_files: int):
     return w, max(1, ncpu // w)
 
 
-def run_files(files, workers=1, threads=1, verify=True, min_score=0.80):
-    """Gjeneron Result per cdo skedar (ne te njejtin rend)."""
-    initargs = (threads, verify, min_score)
+def run_files(files, workers=1, threads=1, verify=True, min_score=0.80, rois=(), hits=None):
+    """Gjeneron Result per cdo skedar (ne te njejtin rend). rois/hits: zonat e njohura."""
+    initargs = (threads, verify, min_score, list(rois), dict(hits or {}))
     if workers == 1:
         _init_worker(*initargs)
         # Parangarko (lexim + dekodim JPEG) ne thread, qe OCR-ja te mos prese diskun.
@@ -483,7 +519,8 @@ def _is_output(f: Path, base: Path, out: Path) -> bool:
 
 def process_folder(input_path, output=None, recursive=False, verify=True, min_score=0.80,
                    dry_run=False, sep="_", prefix="NR. ",
-                   on_start=None, on_result=None, should_stop=None) -> Summary:
+                   on_start=None, on_result=None, should_stop=None,
+                   zones_file: Path | None = ZONES_FILE) -> Summary:
     """Perpunon nje dosje (ose nje PDF). Perdoret nga rreshti i komandes dhe nga programi.
     on_start(n, device_label, workers, threads); on_result(row, i, n); should_stop() -> bool."""
     files, base = list_pdfs(Path(input_path), recursive)
@@ -503,10 +540,16 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
 
     t0 = time.perf_counter()
     rows = []
-    gen = run_files(files, w, th, verify, min_score)
+    rois, hits = load_zones(zones_file) if zones_file else ([], {})
+    run_hits = {}  # anet e kesaj pune (zevendesojne te vjetrat, qe te ndjekin shabllonin aktual)
+    gen = run_files(files, w, th, verify, min_score, rois, hits)
     try:
         for i, res in enumerate(gen, 1):
             p = Path(res.src)
+            if res.number and res.verified and res.box:
+                remember(rois, res.box)  # vetem zonat e verifikuara ruhen per heren tjeter
+                if res.method in _SIDES:
+                    run_hits[res.method] = run_hits.get(res.method, 0) + 1
             if res.number and res.verified:
                 new = place(p, out, to_filename(res.number, prefix, sep), dry_run)
                 status = "OK"
@@ -525,6 +568,8 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
         gen.close()
 
     summ.seconds = time.perf_counter() - t0
+    if zones_file and not dry_run and rois:
+        save_zones(rois, run_hits or hits, zones_file)
     summ.ok = sum(r.status == "OK" for r in rows)
     summ.review = len(rows) - summ.ok
     if not dry_run and rows:
