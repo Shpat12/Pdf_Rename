@@ -499,7 +499,11 @@ def run_files(files, device="cpu", model="small", workers=1, threads=1,
                     continue
                 yield _EX.extract(f, page)
     else:
-        with ProcessPoolExecutor(workers, initializer=_init_worker, initargs=initargs) as ex:
+        # "spawn" (si ne Windows) edhe ne Linux: fork pasi CUDA/OpenVINO jane ngarkuar
+        # ne procesin kryesor (p.sh. nga --check / resolve_device) e bllokon procesin.
+        import multiprocessing as mp
+        with ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"),
+                                 initializer=_init_worker, initargs=initargs) as ex:
             yield from ex.map(_work, map(str, files), chunksize=1)
 
 
