@@ -369,7 +369,11 @@ class Extractor:
         t0 = time.perf_counter()
         r = Result(src=str(path))
         try:
-            text, img = page if page is not None else load_page(path)
+            try:
+                text, img = page if page is not None else load_page(path)
+            except Exception:  # noqa: BLE001
+                r.error = "PDF e dëmtuar: nuk hapet"
+                return r
             hit = find_number(text.splitlines()) if text.strip() else None
             if hit:
                 r.number, r.score, r.method, r.verified = hit[0], 1.0, "text", True
@@ -401,8 +405,11 @@ class Extractor:
             self._remember(box)
             self._hits[r.method] = self._hits.get(r.method, 0) + 1
             r.verified = self._verify(img, box, num) if self.verify else True
+            if not r.verified:
+                r.error = "leximi i dytë nuk përputhet"
             if score < self.min_score:
                 r.verified = False
+                r.error = f"besueshmëri e ulët ({score:.2f})"
         except Exception as e:  # noqa: BLE001
             r.error = f"{type(e).__name__}: {e}"
         finally:
@@ -503,8 +510,8 @@ def run_files(files, device="openvino", model="small", workers=1, threads=1,
                     q.append((nxt, pre.submit(load_page, nxt)))
                 try:
                     page = fut.result()
-                except Exception as e:  # noqa: BLE001
-                    yield Result(src=str(f), error=f"{type(e).__name__}: {e}")
+                except Exception:  # noqa: BLE001
+                    yield Result(src=str(f), error="PDF e dëmtuar: nuk hapet")
                     continue
                 yield _EX.extract(f, page)
     else:
@@ -697,6 +704,8 @@ def main(argv=None):
 
     def on_result(r: Row, i, n):
         tag = f"NR. {r.number}" if r.number else r.error
+        if r.number and r.error:
+            tag += f" ? ({r.error})"
         print(f"[{r.status:6}] {r.file:40} -> {r.new_name:30} {tag}  "
               f"({r.method or '-'}, {r.score:.3f}, {r.seconds:.2f}s)")
 

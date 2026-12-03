@@ -338,7 +338,12 @@ class App(ctk.CTk):
         return f == "Të gjitha" or (f == "OK") == (status == "OK")
 
     def _insert(self, r):
-        num = f"NR. {r.number}" if r.number else (r.error or "-")
+        if r.status == "OK":
+            num = f"NR. {r.number}"
+        elif r.number:  # u gjet, por s'eshte i sigurt
+            num = f"NR. {r.number} ?  ({r.error})" if r.error else f"NR. {r.number} ?"
+        else:
+            num = r.error or "numri nuk u gjet"
         st = "✔  OK" if r.status == "OK" else "⚠  Për kontroll"
         return self.tree.insert("", "end", values=(r.file, num, r.new_name, st), tags=(r.status,))
 
