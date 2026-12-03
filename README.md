@@ -31,10 +31,21 @@ Modelet OCR janë brenda, kështu që programi punon pa internet.
 
 1. Hap `PdfRename.exe`.
 2. **Zgjidh...** dosjen me fatura. Dosja e kopjeve plotësohet vetë (`...\renamed`).
-3. **Fillo**. Tabela tregon çdo faturë: numrin, emrin e ri dhe statusin.
-4. Në fund: **Hap dosjen e kopjeve**.
+3. **Fillo**. Kartat lart tregojnë sa fatura, sa OK, sa për kontroll dhe sekonda/faturë.
+   Tabela tregon çdo faturë: numrin, emrin e ri dhe statusin (✔ OK / ⚠ Për kontroll).
+4. Filtri **Të gjitha / OK / Për kontroll** mbi tabelë; **dopio-klik** mbi një rresht hap PDF-në.
+5. Në fund: **Hap dosjen e kopjeve** ose **Hap raportin (CSV)**.
+
+Çelësi **Tema e errët** lart djathtas ndërron pamjen; programi mban mend temën dhe dosjet e fundit.
+Dizajni është me [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter): program i
+zakonshëm në PC, pa shfletues, pa server dhe pa cloud.
 
 Pa e ndërtuar `.exe`: dopio-klik te **`Hap_programin.bat`** (duhet `.venv` me `requirements.txt`).
+Nëse `.venv` e ke krijuar para dizajnit të ri, instalo një herë paketën e re:
+
+```bash
+.venv\Scripts\pip install -r requirements.txt
+```
 
 ### Çfarë del në dosjen e kopjeve
 

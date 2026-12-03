@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-app.py - Programi me dritare per riemertimin e faturave.
+app.py - PDF Rename: programi me dritare (dizajn modern, CustomTkinter).
 
 Zgjidh dosjen me fatura -> "Fillo". Per cdo fature krijohet nje KOPJE me emrin
-e numrit (p.sh. "NR. 1-2_0274807.pdf") ne dosjen e kopjeve. Origjinalet nuk preken.
+e numrit (p.sh. "NR. 1-2_0274807.pdf"). Origjinalet nuk preken kurre.
 Faturat qe s'lexohen me siguri kopjohen te "_REVIEW" per kontroll me sy.
 
     python app.py            (ose PdfRename.exe pas build_exe.bat)
@@ -28,8 +28,25 @@ if sys.stderr is None:
 import tkinter as tk  # noqa: E402
 from tkinter import filedialog, messagebox, ttk  # noqa: E402
 
-APP_NAME = "PDF Rename - Faturat"
+import customtkinter as ctk  # noqa: E402
+
+APP_NAME = "PDF Rename"
 SETTINGS = Path.home() / ".pdf_rename_app.json"
+
+# Ngjyrat (e celet, e erret)
+ACCENT = ("#2563eb", "#3b82f6")
+ACCENT_HOVER = ("#1d4ed8", "#2563eb")
+GREEN = ("#15803d", "#4ade80")
+AMBER = ("#b45309", "#fbbf24")
+MUTED = ("#64748b", "#94a3b8")
+CARD = ("#ffffff", "#1e293b")
+BG = ("#f1f5f9", "#0f172a")
+TABLE = {  # ttk.Treeview s'ka tema -> ngjyrat sipas modit
+    "Light": dict(bg="#ffffff", fg="#0f172a", head_bg="#e2e8f0", head_fg="#334155",
+                  sel="#bfdbfe", review="#fef3c7", ok="#ffffff"),
+    "Dark": dict(bg="#1e293b", fg="#e2e8f0", head_bg="#334155", head_fg="#e2e8f0",
+                 sel="#1d4ed8", review="#422006", ok="#1e293b"),
+}
 
 
 def load_settings() -> dict:
@@ -46,8 +63,7 @@ def save_settings(d: dict):
         pass
 
 
-def open_folder(path: Path):
-    path.mkdir(parents=True, exist_ok=True)
+def open_path(path: Path):
     if sys.platform.startswith("win"):
         os.startfile(path)  # noqa: S606
     elif sys.platform == "darwin":
@@ -56,69 +72,179 @@ def open_folder(path: Path):
         subprocess.Popen(["xdg-open", str(path)])
 
 
-class App(tk.Tk):
+class StatCard(ctk.CTkFrame):
+    def __init__(self, master, title, color=None):
+        super().__init__(master, fg_color=CARD, corner_radius=14)
+        self.value = ctk.CTkLabel(self, text="-", font=ctk.CTkFont(size=28, weight="bold"),
+                                  text_color=color or ("#0f172a", "#f8fafc"))
+        self.value.pack(anchor="w", padx=18, pady=(14, 0))
+        ctk.CTkLabel(self, text=title, text_color=MUTED,
+                     font=ctk.CTkFont(size=13)).pack(anchor="w", padx=18, pady=(0, 14))
+
+    def set(self, v):
+        self.value.configure(text=str(v))
+
+
+class App(ctk.CTk):
     def __init__(self):
-        super().__init__()
-        self.title(APP_NAME)
-        self.geometry("980x620")
-        self.minsize(760, 460)
+        self.settings = load_settings()
+        ctk.set_appearance_mode(self.settings.get("theme", "Light"))
+        ctk.set_default_color_theme("blue")
+        super().__init__(fg_color=BG)
+        self.title(f"{APP_NAME} - Faturat")
+        self.geometry("1100x760")
+        self.minsize(900, 600)
         self.q: queue.Queue = queue.Queue()
         self.stop_ev = threading.Event()
         self.worker: threading.Thread | None = None
-        self.settings = load_settings()
+        self.rows: list = []          # (row, iid) per filtrin
+        self.summary = None
         self._build()
+        self._style_table()
         self.after(100, self._poll)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
-    # ------------------------------------------------------------------ UI
+    # ================================================================ UI
     def _build(self):
-        pad = {"padx": 8, "pady": 4}
-        top = ttk.Frame(self)
-        top.pack(fill="x", **pad)
-        top.columnconfigure(1, weight=1)
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(4, weight=1)
+        f_title = ctk.CTkFont(size=24, weight="bold")
+        f_h = ctk.CTkFont(size=15, weight="bold")
 
-        ttk.Label(top, text="Dosja e faturave:").grid(row=0, column=0, sticky="w")
+        # --- koka
+        head = ctk.CTkFrame(self, fg_color="transparent")
+        head.grid(row=0, column=0, sticky="ew", padx=24, pady=(20, 8))
+        head.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(head, text="PDF Rename", font=f_title).grid(row=0, column=0, sticky="w")
+        ctk.CTkLabel(head, text="Lexon numrin e faturës dhe krijon kopje me emrin  NR. 1-2_0274807.pdf",
+                     text_color=MUTED).grid(row=1, column=0, sticky="w")
+        self.theme_sw = ctk.CTkSwitch(head, text="Tema e errët", command=self._toggle_theme)
+        if ctk.get_appearance_mode() == "Dark":
+            self.theme_sw.select()
+        self.theme_sw.grid(row=0, column=1, rowspan=2, sticky="e")
+
+        # --- karta e dosjeve
+        card = ctk.CTkFrame(self, fg_color=CARD, corner_radius=14)
+        card.grid(row=1, column=0, sticky="ew", padx=24, pady=8)
+        card.grid_columnconfigure(1, weight=1)
+        ctk.CTkLabel(card, text="Dosjet", font=f_h).grid(row=0, column=0, columnspan=3, sticky="w",
+                                                         padx=18, pady=(14, 6))
         self.in_var = tk.StringVar(value=self.settings.get("input", ""))
-        ttk.Entry(top, textvariable=self.in_var).grid(row=0, column=1, sticky="ew", padx=6)
-        ttk.Button(top, text="Zgjidh...", command=self._pick_in).grid(row=0, column=2)
-
-        ttk.Label(top, text="Dosja e kopjeve:").grid(row=1, column=0, sticky="w", pady=4)
         self.out_var = tk.StringVar(value=self.settings.get("output", ""))
-        ttk.Entry(top, textvariable=self.out_var).grid(row=1, column=1, sticky="ew", padx=6)
-        ttk.Button(top, text="Zgjidh...", command=self._pick_out).grid(row=1, column=2)
-
+        for r, (lbl, var, cmd) in enumerate([("Faturat", self.in_var, self._pick_in),
+                                             ("Kopjet", self.out_var, self._pick_out)], start=1):
+            ctk.CTkLabel(card, text=lbl, width=70, anchor="w").grid(row=r, column=0, padx=(18, 6), pady=5)
+            ctk.CTkEntry(card, textvariable=var, height=36, corner_radius=10,
+                         placeholder_text="Zgjidh dosjen...").grid(row=r, column=1, sticky="ew", pady=5)
+            ctk.CTkButton(card, text="Zgjidh...", width=110, height=36, corner_radius=10,
+                          fg_color=("#e2e8f0", "#334155"), hover_color=("#cbd5e1", "#475569"),
+                          text_color=("#0f172a", "#f8fafc"), command=cmd).grid(row=r, column=2,
+                                                                               padx=18, pady=5)
         self.rec_var = tk.BooleanVar(value=self.settings.get("recursive", False))
-        ttk.Checkbutton(top, text="Perfshi edhe nendosjet", variable=self.rec_var).grid(
-            row=2, column=1, sticky="w", padx=6)
+        bottom = ctk.CTkFrame(card, fg_color="transparent")
+        bottom.grid(row=3, column=0, columnspan=3, sticky="ew", padx=18, pady=(6, 14))
+        ctk.CTkCheckBox(bottom, text="Përfshi edhe nëndosjet", variable=self.rec_var,
+                        corner_radius=6).pack(side="left")
+        ctk.CTkLabel(bottom, text="Origjinalet nuk preken: krijohen vetëm kopje.",
+                     text_color=MUTED).pack(side="left", padx=18)
+        self.stop_btn = ctk.CTkButton(bottom, text="Ndalo", width=110, height=42, corner_radius=10,
+                                      fg_color="transparent", border_width=2,
+                                      border_color=("#cbd5e1", "#475569"),
+                                      text_color=("#0f172a", "#f8fafc"), hover_color=("#f1f5f9", "#334155"),
+                                      state="disabled", command=self._stop)
+        self.stop_btn.pack(side="right")
+        self.start_btn = ctk.CTkButton(bottom, text="Fillo", width=160, height=42, corner_radius=10,
+                                       font=ctk.CTkFont(size=15, weight="bold"),
+                                       fg_color=ACCENT, hover_color=ACCENT_HOVER, command=self._start)
+        self.start_btn.pack(side="right", padx=10)
 
-        btns = ttk.Frame(self)
-        btns.pack(fill="x", **pad)
-        self.start_btn = ttk.Button(btns, text="Fillo", command=self._start)
-        self.start_btn.pack(side="left")
-        self.stop_btn = ttk.Button(btns, text="Ndalo", command=self._stop, state="disabled")
-        self.stop_btn.pack(side="left", padx=6)
-        ttk.Button(btns, text="Hap dosjen e kopjeve", command=self._open_out).pack(side="left")
-        ttk.Label(btns, text="Origjinalet nuk preken: krijohen vetem kopje.",
-                  foreground="#555").pack(side="right")
+        # --- statistikat
+        stats = ctk.CTkFrame(self, fg_color="transparent")
+        stats.grid(row=2, column=0, sticky="ew", padx=24, pady=8)
+        for i in range(4):
+            stats.grid_columnconfigure(i, weight=1, uniform="s")
+        self.st_total = StatCard(stats, "Fatura")
+        self.st_ok = StatCard(stats, "OK", GREEN)
+        self.st_rev = StatCard(stats, "Për kontroll (_REVIEW)", AMBER)
+        self.st_speed = StatCard(stats, "Sekonda / faturë")
+        for i, c in enumerate((self.st_total, self.st_ok, self.st_rev, self.st_speed)):
+            c.grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 6, 0 if i == 3 else 6))
 
-        self.prog = ttk.Progressbar(self, mode="determinate")
-        self.prog.pack(fill="x", **pad)
-        self.status = tk.StringVar(value="Zgjidh dosjen me fatura dhe shtyp \"Fillo\".")
-        ttk.Label(self, textvariable=self.status).pack(fill="x", padx=8)
+        # --- progresi
+        prog = ctk.CTkFrame(self, fg_color="transparent")
+        prog.grid(row=3, column=0, sticky="ew", padx=24, pady=(8, 4))
+        prog.grid_columnconfigure(0, weight=1)
+        self.prog = ctk.CTkProgressBar(prog, height=10, corner_radius=5, progress_color=ACCENT)
+        self.prog.set(0)
+        self.prog.grid(row=0, column=0, sticky="ew")
+        self.status = ctk.CTkLabel(prog, text="Zgjidh dosjen me fatura dhe shtyp \"Fillo\".",
+                                   text_color=MUTED, anchor="w")
+        self.status.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+
+        # --- tabela
+        tcard = ctk.CTkFrame(self, fg_color=CARD, corner_radius=14)
+        tcard.grid(row=4, column=0, sticky="nsew", padx=24, pady=8)
+        tcard.grid_columnconfigure(0, weight=1)
+        tcard.grid_rowconfigure(1, weight=1)
+        th = ctk.CTkFrame(tcard, fg_color="transparent")
+        th.grid(row=0, column=0, columnspan=2, sticky="ew", padx=18, pady=(14, 8))
+        ctk.CTkLabel(th, text="Rezultatet", font=f_h).pack(side="left")
+        ctk.CTkLabel(th, text="dopio-klik: hap PDF-në", text_color=MUTED).pack(side="left", padx=12)
+        self.filter = ctk.CTkSegmentedButton(th, values=["Të gjitha", "OK", "Për kontroll"],
+                                             fg_color=("#e2e8f0", "#334155"),
+                                             selected_color=("#bfdbfe", "#1d4ed8"),
+                                             selected_hover_color=("#93c5fd", "#1e40af"),
+                                             unselected_color=("#e2e8f0", "#334155"),
+                                             unselected_hover_color=("#cbd5e1", "#475569"),
+                                             text_color=("#0f172a", "#f8fafc"),
+                                             command=lambda _v: self._refilter())
+        self.filter.set("Të gjitha")
+        self.filter.pack(side="right")
 
         cols = ("file", "number", "new", "status")
-        frame = ttk.Frame(self)
-        frame.pack(fill="both", expand=True, **pad)
-        self.tree = ttk.Treeview(frame, columns=cols, show="headings")
-        for c, t, w in zip(cols, ("Skedari", "Numri", "Emri i ri", "Statusi"), (300, 160, 300, 160)):
-            self.tree.heading(c, text=t)
+        self.tree = ttk.Treeview(tcard, columns=cols, show="headings", style="App.Treeview")
+        for c, t, w in zip(cols, ("Skedari origjinal", "Numri", "Kopja", "Statusi"), (280, 170, 280, 170)):
+            self.tree.heading(c, text=t, anchor="w")
             self.tree.column(c, width=w, anchor="w")
-        self.tree.tag_configure("REVIEW", background="#fff2cc")
-        sb = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview)
+        self.tree.grid(row=1, column=0, sticky="nsew", padx=(18, 0), pady=(0, 18))
+        sb = ctk.CTkScrollbar(tcard, command=self.tree.yview)
+        sb.grid(row=1, column=1, sticky="ns", padx=(4, 10), pady=(0, 18))
         self.tree.configure(yscrollcommand=sb.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
+        self.tree.bind("<Double-1>", self._open_row)
 
+        # --- fundi
+        foot = ctk.CTkFrame(self, fg_color="transparent")
+        foot.grid(row=5, column=0, sticky="ew", padx=24, pady=(0, 18))
+        sec = dict(height=36, corner_radius=10, fg_color=("#e2e8f0", "#334155"),
+                   hover_color=("#cbd5e1", "#475569"), text_color=("#0f172a", "#f8fafc"))
+        ctk.CTkButton(foot, text="Hap dosjen e kopjeve", command=self._open_out, **sec).pack(side="left")
+        ctk.CTkButton(foot, text="Hap raportin (CSV)", command=self._open_report, **sec).pack(side="left",
+                                                                                            padx=10)
+        ctk.CTkLabel(foot, text="OCR: PP-OCRv6 small · OpenVINO (CPU) · pa internet",
+                     text_color=MUTED).pack(side="right")
+
+    def _style_table(self):
+        c = TABLE[ctk.get_appearance_mode()]
+        st = ttk.Style(self)
+        st.theme_use("clam")
+        st.configure("App.Treeview", background=c["bg"], fieldbackground=c["bg"], foreground=c["fg"],
+                     rowheight=30, borderwidth=0, font=("Segoe UI", 10))
+        st.configure("App.Treeview.Heading", background=c["head_bg"], foreground=c["head_fg"],
+                     relief="flat", padding=(8, 6), font=("Segoe UI", 10, "bold"))
+        st.map("App.Treeview", background=[("selected", c["sel"])], foreground=[("selected", c["fg"])])
+        st.map("App.Treeview.Heading", background=[("active", c["head_bg"])])
+        st.layout("App.Treeview", [("App.Treeview.treearea", {"sticky": "nswe"})])
+        self.tree.tag_configure("REVIEW", background=c["review"])
+        self.tree.tag_configure("OK", background=c["ok"])
+
+    def _toggle_theme(self):
+        mode = "Dark" if self.theme_sw.get() else "Light"
+        ctk.set_appearance_mode(mode)
+        self.settings["theme"] = mode
+        save_settings(self.settings)
+        self._style_table()
+
+    # ============================================================ veprime
     def _pick_in(self):
         d = filedialog.askdirectory(title="Zgjidh dosjen me fatura", initialdir=self.in_var.get() or None)
         if d:
@@ -140,13 +266,30 @@ class App(tk.Tk):
     def _open_out(self):
         p = self._out_path()
         if p:
-            open_folder(p)
+            p.mkdir(parents=True, exist_ok=True)
+            open_path(p)
 
-    # ------------------------------------------------------------- pune
+    def _open_report(self):
+        p = self._out_path()
+        if p and (p / "raporti.csv").exists():
+            open_path(p / "raporti.csv")
+        else:
+            messagebox.showinfo(APP_NAME, "Raporti krijohet pasi të përpunohen faturat.")
+
+    def _open_row(self, _e=None):
+        sel = self.tree.selection()
+        out = self._out_path()
+        if not sel or not out:
+            return
+        _file, _num, new, status = self.tree.item(sel[0], "values")
+        p = (out / new) if "OK" in status else (out / "_REVIEW" / new)
+        if p.exists():
+            open_path(p)
+
     def _start(self):
         src = Path(self.in_var.get().strip())
         if not self.in_var.get().strip() or not src.exists():
-            messagebox.showwarning(APP_NAME, "Zgjidh nje dosje me fatura qe ekziston.")
+            messagebox.showwarning(APP_NAME, "Zgjidh një dosje me fatura që ekziston.")
             return
         out = self._out_path()
         self.out_var.set(str(out))
@@ -154,31 +297,56 @@ class App(tk.Tk):
         save_settings(self.settings)
 
         self.tree.delete(*self.tree.get_children())
-        self.prog["value"] = 0
-        self.status.set("Duke ngarkuar modelin OCR...")
-        self.start_btn["state"] = "disabled"
-        self.stop_btn["state"] = "normal"
+        self.rows.clear()
+        for c in (self.st_total, self.st_ok, self.st_rev, self.st_speed):
+            c.set("-")
+        self.prog.set(0)
+        self.status.configure(text="Duke ngarkuar modelin OCR...")
+        self.start_btn.configure(state="disabled")
+        self.stop_btn.configure(state="normal")
         self.stop_ev.clear()
         self.worker = threading.Thread(target=self._run, args=(src, out, self.rec_var.get()), daemon=True)
         self.worker.start()
 
     def _stop(self):
         self.stop_ev.set()
-        self.stop_btn["state"] = "disabled"
-        self.status.set("Duke ndaluar pas fatures aktuale...")
+        self.stop_btn.configure(state="disabled")
+        self.status.configure(text="Duke ndaluar pas faturës aktuale...")
 
     def _run(self, src, out, recursive):
         """Thread-i i punes: UI-ja perditesohet vetem nga _poll (tkinter s'eshte thread-safe)."""
+        import time
         try:
             import pdf_rename as P
-            summ = P.process_folder(
-                src, out, recursive,
-                on_start=lambda n, dev, w, th: self.q.put(("start", n, dev)),
-                on_result=lambda row, i, n: self.q.put(("row", row, i, n)),
-                should_stop=self.stop_ev.is_set)
+            t0 = [None]
+
+            def on_result(row, i, n):
+                if t0[0] is None:
+                    t0[0] = time.perf_counter()
+                el = time.perf_counter() - t0[0]
+                self.q.put(("row", row, i, n, el / (i - 1) if i > 1 else None))
+
+            summ = P.process_folder(src, out, recursive,
+                                    on_start=lambda n, dev, w, th: self.q.put(("start", n, dev)),
+                                    on_result=on_result, should_stop=self.stop_ev.is_set)
             self.q.put(("done", summ))
         except Exception as e:  # noqa: BLE001
             self.q.put(("error", f"{type(e).__name__}: {e}", traceback.format_exc()))
+
+    def _visible(self, status):
+        f = self.filter.get()
+        return f == "Të gjitha" or (f == "OK") == (status == "OK")
+
+    def _insert(self, r):
+        num = f"NR. {r.number}" if r.number else (r.error or "-")
+        st = "✔  OK" if r.status == "OK" else "⚠  Për kontroll"
+        return self.tree.insert("", "end", values=(r.file, num, r.new_name, st), tags=(r.status,))
+
+    def _refilter(self):
+        self.tree.delete(*self.tree.get_children())
+        for r in self.rows:
+            if self._visible(r.status):
+                self._insert(r)
 
     def _poll(self):
         try:
@@ -187,21 +355,28 @@ class App(tk.Tk):
                 kind = msg[0]
                 if kind == "start":
                     _, n, dev = msg
-                    self.prog["maximum"] = n
-                    self.status.set(f"{n} fatura | {dev} | duke filluar...")
+                    self.n_total = n
+                    self.st_total.set(n)
+                    self.st_ok.set(0)
+                    self.st_rev.set(0)
+                    self.status.configure(text=f"{n} fatura  ·  {dev}  ·  duke filluar...")
                 elif kind == "row":
-                    _, r, i, n = msg
-                    num = f"NR. {r.number}" if r.number else (r.error or "-")
-                    st = "OK" if r.status == "OK" else "Per kontroll (_REVIEW)"
-                    iid = self.tree.insert("", "end", values=(r.file, num, r.new_name, st), tags=(r.status,))
-                    self.tree.see(iid)
-                    self.prog["value"] = i
-                    self.status.set(f"{i} / {n} fatura")
+                    _, r, i, n, speed = msg
+                    self.rows.append(r)
+                    if self._visible(r.status):
+                        self.tree.see(self._insert(r))
+                    ok = sum(x.status == "OK" for x in self.rows)
+                    self.st_ok.set(ok)
+                    self.st_rev.set(len(self.rows) - ok)
+                    if speed is not None:
+                        self.st_speed.set(f"{speed:.2f}")
+                    self.prog.set(i / n)
+                    self.status.configure(text=f"{i} / {n} fatura")
                 elif kind == "done":
                     self._finish(msg[1])
                 elif kind == "error":
                     self._reset_buttons()
-                    self.status.set("Gabim.")
+                    self.status.configure(text="Gabim.")
                     messagebox.showerror(APP_NAME, f"{msg[1]}\n\n{msg[2][-1500:]}")
         except queue.Empty:
             pass
@@ -210,28 +385,24 @@ class App(tk.Tk):
     def _finish(self, s):
         self._reset_buttons()
         if not s.total:
-            self.status.set("S'u gjet asnje PDF ne kete dosje.")
-            messagebox.showinfo(APP_NAME, "S'u gjet asnje PDF ne kete dosje.")
+            self.status.configure(text="S'u gjet asnjë PDF në këtë dosje.")
+            messagebox.showinfo(APP_NAME, "S'u gjet asnjë PDF në këtë dosje.")
             return
         done = s.ok + s.review
-        speed = f"{s.seconds:.1f} s ({s.seconds / max(done, 1):.2f} s/fature)"
-        txt = f"Perfundoi: {s.ok} OK, {s.review} per kontroll | {speed} | {s.device}"
+        self.prog.set(done / s.total)
+        txt = (f"Përfundoi: {s.ok} OK, {s.review} për kontroll  ·  {s.seconds:.1f} s gjithsej  ·  "
+               f"{s.device}")
         if s.stopped:
-            txt = f"U ndal: {done} nga {s.total} | " + txt
-        self.status.set(txt)
-        msg = (f"{s.ok} fatura u kopjuan me emrin e numrit.\n"
-               f"{s.review} fatura per kontroll me sy (dosja _REVIEW).\n\n"
-               f"Kopjet: {s.output}\nKoha: {speed}")
-        if messagebox.askyesno(APP_NAME, msg + "\n\nTa hap dosjen e kopjeve?"):
-            open_folder(s.output)
+            txt = f"U ndal pas {done} nga {s.total} faturave.  " + txt
+        self.status.configure(text=txt)
 
     def _reset_buttons(self):
-        self.start_btn["state"] = "normal"
-        self.stop_btn["state"] = "disabled"
+        self.start_btn.configure(state="normal")
+        self.stop_btn.configure(state="disabled")
 
     def _on_close(self):
         if self.worker and self.worker.is_alive():
-            if not messagebox.askyesno(APP_NAME, "Puna eshte ende duke vazhduar. Ta mbyll?"):
+            if not messagebox.askyesno(APP_NAME, "Puna është ende duke vazhduar. Ta mbyll?"):
                 return
             self.stop_ev.set()
         self.destroy()

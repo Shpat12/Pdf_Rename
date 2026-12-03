@@ -19,6 +19,7 @@ python -m pip install -r requirements.txt pyinstaller || goto :err
 echo [3/3] Ndertoj PdfRename.exe (disa minuta) ...
 pyinstaller --noconfirm --clean --log-level WARN --windowed --name PdfRename ^
     --collect-all rapidocr --collect-all openvino --collect-binaries onnxruntime ^
+    --collect-data customtkinter ^
     --hidden-import pdf_rename app.py || goto :err
 
 echo.
