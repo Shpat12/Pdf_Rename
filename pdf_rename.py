@@ -519,11 +519,30 @@ def check():
     import platform
     print(f"Python {platform.python_version()} | {platform.system()} {platform.release()} | "
           f"CPU: {os.cpu_count()} berthama")
+    print(f"Python: {sys.executable}")
     try:
         import onnxruntime as ort
         print(f"onnxruntime {ort.__version__} ({ort.get_device()}): {ort.get_available_providers()}")
+        print(f"   nga: {Path(ort.__file__).parent}")
     except Exception as e:
         print(f"onnxruntime: MUNGON ({e})")
+    # Paketat onnxruntime / -gpu / -directml shkruajne ne te njejten dosje: fiton e fundit.
+    from importlib import metadata
+    pkgs = {}
+    for name in ("onnxruntime", "onnxruntime-gpu", "onnxruntime-directml"):
+        try:
+            pkgs[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            pass
+    print(f"paketat onnxruntime te instaluara: {pkgs or 'asnje'}")
+    if len(pkgs) > 1:
+        keep = "onnxruntime-gpu[cuda,cudnn]" if "onnxruntime-gpu" in pkgs else "onnxruntime-directml"
+        print("KUJDES: jane instaluar disa variante te onnxruntime dhe perplasen. Rregullimi:\n"
+              "   pip uninstall -y onnxruntime onnxruntime-gpu onnxruntime-directml\n"
+              f"   pip install \"{keep}\"")
+    elif "onnxruntime-gpu" in pkgs and "CUDAExecutionProvider" not in ort_providers():
+        print("KUJDES: onnxruntime-gpu eshte instaluar, por CUDA nuk shfaqet. Riinstalo:\n"
+              "   pip install --force-reinstall \"onnxruntime-gpu[cuda,cudnn]\"")
     try:
         import openvino as ov
         print(f"openvino {ov.__version__}: {ov.Core().available_devices}")
