@@ -154,8 +154,28 @@ def make_engine(device: str, threads: int):
         params["EngineConfig.onnxruntime.use_cuda"] = True
     elif device == "dml":
         params["EngineConfig.onnxruntime.use_dml"] = True
+    if device == "cuda":
+        try:  # onnxruntime-gpu>=1.21: ngarko CUDA/cuDNN te instaluara me pip
+            import onnxruntime as ort
+            if hasattr(ort, "preload_dlls"):
+                ort.preload_dlls()
+        except Exception:
+            pass
     logging.getLogger("RapidOCR").setLevel(logging.CRITICAL)
     return RapidOCR(params=params)
+
+
+def active_provider(engine) -> str:
+    """Ku po punon realisht OCR-ja (CUDA/DML/CPU). Nese mungon CUDA/cuDNN,
+    onnxruntime kalon ne heshtje te CPU -> kjo e zbulon."""
+    img = np.full((64, 256, 3), 255, np.uint8)
+    cv2.putText(img, "NR. 1-2/0001", (5, 45), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 0), 2)
+    try:
+        engine(img)  # ngroh modelet (krijohen me vonese)
+        provs = engine.text_det.session.session.get_providers()
+        return provs[0].replace("ExecutionProvider", "")
+    except Exception:
+        return "?"
 
 
 def run_ocr(engine, img):
@@ -423,6 +443,14 @@ def main(argv=None):
         threads = max(1, ncpu // workers)
     else:
         workers, threads = 1, 2  # GPU: nje proces, GPU-ja ben punen e rende
+    if device != "cpu":
+        real = active_provider(make_engine(device, threads))
+        if real.upper() not in ("CUDA", "DML"):
+            print(f"KUJDES: GPU ({device.upper()}) u gjet, por OCR po punon ne {real}. "
+                  "Kontrollo versionin e CUDA/cuDNN (shiko README). Po vazhdoj me CPU.")
+            device = "cpu"
+            workers = args.workers or max(1, min(len(files), ncpu))
+            threads = max(1, ncpu // workers)
     print(f"{len(files)} PDF | pajisja: {device.upper()} | procese: {workers} x {threads} thread")
 
     t0 = time.perf_counter()

@@ -10,22 +10,62 @@ dhe krijon një kopje të secilës PDF me emrin e numrit të saj:
 > Shenja `/` **nuk lejohet** në emrat e skedarëve (as në Windows, as në Linux/Mac),
 > prandaj zëvendësohet me `_`. Mund ta ndryshoni me `--sep -`.
 
-## Instalimi
+## Hapat (Windows)
+
+Duhet Python 3.10-3.12 (python.org, gjatë instalimit zgjidh "Add Python to PATH").
+
+**1. Shkarko projektin**: në GitHub hap `Shpat12/Pdf_Rename`, zgjidh degën
+`claude/nifty-darwin-9p0z71`, pastaj **Code -> Download ZIP** dhe hape ZIP-in. Ose me git:
 
 ```bash
+git clone -b claude/nifty-darwin-9p0z71 https://github.com/Shpat12/Pdf_Rename.git
+```
+
+**2. Instalo** (në CMD/PowerShell, brenda dosjes `Pdf_Rename`):
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Herën e parë RapidOCR shkarkon modelet OCR (~15 MB). Pas kësaj punon pa internet.
+Herën e parë RapidOCR shkarkon modelet OCR (~15 MB, duhet internet). Pas kësaj punon pa internet.
 
-### GPU (opsionale)
+**3. Testi**: duhet të shkruajë `OK`:
 
-| Karta | Instalimi |
-|---|---|
-| NVIDIA (Linux/Windows) | `pip uninstall onnxruntime` + `pip install onnxruntime-gpu` (duhet CUDA 12 + cuDNN 9) |
-| Çdo GPU në Windows (NVIDIA/AMD/Intel) | `pip uninstall onnxruntime` + `pip install onnxruntime-directml` |
+```bash
+python tests\test_find_number.py
+```
 
-Me `--device auto` (default) skripti e gjen vetë GPU-në. Nëse s'gjen GPU, vazhdon me CPU.
+**4. Ekzekuto me CPU:**
+
+```bash
+python pdf_rename.py C:\Faturat --device cpu
+```
+
+**5. GPU NVIDIA**: zëvendëso onnxruntime me versionin GPU (sjell vetë CUDA + cuDNN):
+
+```bash
+pip uninstall -y onnxruntime
+pip install "onnxruntime-gpu[cuda,cudnn]"
+python -c "import onnxruntime as ort; print(ort.get_available_providers())"
+```
+
+Rreshti i fundit duhet të tregojë `CUDAExecutionProvider`. Pastaj:
+
+```bash
+python pdf_rename.py C:\Faturat --device gpu
+```
+
+Rreshti i parë i daljes tregon ku po punon: `pajisja: CUDA` (GPU) ose `pajisja: CPU`.
+Nëse GPU-ja gjendet por CUDA/cuDNN s'punon, skripti e shkruan këtë dhe vazhdon me CPU.
+Pas instalimit të `onnxruntime-gpu`, `--device cpu` vazhdon të punojë, kështu mund t'i krahasoni
+të dyja në të njëjtën dosje (shih rreshtin `Koha:` në fund).
+
+**GPU AMD/Intel (vetëm Windows):** `pip uninstall -y onnxruntime` + `pip install onnxruntime-directml`
+pastaj `--device gpu` (do shfaqë `pajisja: DML`).
+
+> Në Linux/Mac: `source .venv/bin/activate` në vend të `.venv\Scripts\activate`, dhe `/` në vend të `\`.
 
 ## Përdorimi
 
