@@ -25,7 +25,8 @@ nëse do të fshihet edhe dosja e projektit (kodi mbetet në GitHub). Të duhet 
 
 ## Përdorimi
 
-1. Hap `PdfRename.exe`, **Zgjidh...** dosjen me fatura dhe shtyp **Fillo**.
+1. Hap `PdfRename.exe`, **Zgjidh...** dosjen me fatura (ose **tërhiqe dosjen** nga Explorer mbi dritare)
+   dhe shtyp **Fillo**. Një dosje e tërhequr mbi fushën **Kopjet** bëhet dosja e kopjeve.
 2. Në dosjen e kopjeve (`...\renamed`) del:
 
 | | |

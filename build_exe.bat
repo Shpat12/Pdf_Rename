@@ -43,6 +43,7 @@ echo [3/4] Ndertoj PdfRename.exe ...
 pyinstaller --noconfirm --clean --log-level WARN --windowed --name PdfRename ^
     --distpath "%PARENT%" --workpath "%TMPB%\build" --specpath "%TMPB%" ^
     --collect-all rapidocr --collect-all openvino --collect-data customtkinter ^
+    --collect-all tkinterdnd2 ^
     --exclude-module onnxruntime ^
     --hidden-import pdf_rename app.py || goto :err
 call deactivate

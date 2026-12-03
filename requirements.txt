@@ -4,3 +4,4 @@ openvino>=2024.0
 opencv-python-headless>=4.8
 numpy>=1.24
 customtkinter>=5.2
+tkinterdnd2>=0.4

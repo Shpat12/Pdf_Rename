@@ -30,6 +30,13 @@ from tkinter import filedialog, messagebox, ttk  # noqa: E402
 
 import customtkinter as ctk  # noqa: E402
 
+try:  # Terheqja e dosjeve mbi dritare (drag & drop). Pa te, programi punon njesoj.
+    from tkinterdnd2 import DND_FILES, TkinterDnD  # noqa: E402
+    _DND_BASES = (TkinterDnD.DnDWrapper,)
+except Exception:  # noqa: BLE001
+    TkinterDnD = DND_FILES = None
+    _DND_BASES = ()
+
 APP_NAME = "PDF Rename"
 SETTINGS = Path.home() / ".pdf_rename_app.json"
 
@@ -104,7 +111,7 @@ def fmt_time(sec: float) -> str:
     return f"{h}:{m:02d}:{s:02d} h"
 
 
-class App(ctk.CTk):
+class App(ctk.CTk, *_DND_BASES):
     def __init__(self):
         self.settings = load_settings()
         ctk.set_appearance_mode(self.settings.get("theme", "Light"))
@@ -122,6 +129,7 @@ class App(ctk.CTk):
         self.last_speed = None
         self._build()
         self._style_table()
+        self._setup_dnd()
         self.after(100, self._poll)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -148,15 +156,20 @@ class App(ctk.CTk):
         card = ctk.CTkFrame(self, fg_color=CARD, corner_radius=14)
         card.grid(row=1, column=0, sticky="ew", padx=24, pady=8)
         card.grid_columnconfigure(1, weight=1)
-        ctk.CTkLabel(card, text="Dosjet", font=f_h).grid(row=0, column=0, columnspan=3, sticky="w",
+        ctk.CTkLabel(card, text="Dosjet", font=f_h).grid(row=0, column=0, sticky="w",
                                                          padx=18, pady=(14, 6))
         self.in_var = tk.StringVar(value=self.settings.get("input", ""))
         self.out_var = tk.StringVar(value=self.settings.get("output", ""))
-        for r, (lbl, var, cmd) in enumerate([("Faturat", self.in_var, self._pick_in),
-                                             ("Kopjet", self.out_var, self._pick_out)], start=1):
+        self.dnd_hint = ctk.CTkLabel(card, text="", text_color=MUTED)
+        self.dnd_hint.grid(row=0, column=1, columnspan=2, sticky="e", padx=18, pady=(14, 6))
+        self.entries = {}
+        for r, (key, lbl, var, cmd) in enumerate([("in", "Faturat", self.in_var, self._pick_in),
+                                                  ("out", "Kopjet", self.out_var, self._pick_out)], start=1):
             ctk.CTkLabel(card, text=lbl, width=70, anchor="w").grid(row=r, column=0, padx=(18, 6), pady=5)
-            ctk.CTkEntry(card, textvariable=var, height=36, corner_radius=10,
-                         placeholder_text="Zgjidh dosjen...").grid(row=r, column=1, sticky="ew", pady=5)
+            e = ctk.CTkEntry(card, textvariable=var, height=36, corner_radius=10,
+                             placeholder_text="Zgjidh dosjen...")
+            e.grid(row=r, column=1, sticky="ew", pady=5)
+            self.entries[key] = e
             ctk.CTkButton(card, text="Zgjidh...", width=110, height=36, corner_radius=10,
                           fg_color=("#e2e8f0", "#334155"), hover_color=("#cbd5e1", "#475569"),
                           text_color=("#0f172a", "#f8fafc"), command=cmd).grid(row=r, column=2,
@@ -270,8 +283,57 @@ class App(ctk.CTk):
     def _pick_in(self):
         d = filedialog.askdirectory(title="Zgjidh dosjen me fatura", initialdir=self.in_var.get() or None)
         if d:
-            self.in_var.set(d)
-            self.out_var.set(str(Path(d) / "renamed"))
+            self._set_input(Path(d))
+
+    def _set_input(self, p: Path):
+        """Dosja me fatura (ose nje PDF e vetme); dosja e kopjeve: <dosja>/renamed."""
+        self.in_var.set(str(p))
+        self.out_var.set(str((p if p.is_dir() else p.parent) / "renamed"))
+
+    # ---------------------------------------------------- terheqja (drag & drop)
+    def _setup_dnd(self):
+        """Terhiq nje dosje: mbi "Faturat" (ose kudo ne dritare) -> dosja me fatura;
+        mbi "Kopjet" -> dosja e kopjeve."""
+        if TkinterDnD is None:
+            return
+        try:
+            self.TkdndVersion = TkinterDnD._require(self)
+        except Exception:  # noqa: BLE001  (tkdnd s'u ngarkua -> pa terheqje)
+            return
+        targets = [(self, "in")]
+        for key, e in self.entries.items():
+            targets += [(e, key), (e._entry, key)]  # korniza + fusha e brendshme e tekstit
+        for w, key in targets:
+            w.drop_target_register(DND_FILES)
+            w.dnd_bind("<<Drop>>", lambda ev, k=key: self._on_drop(ev, k))
+            if w is not self:
+                w.dnd_bind("<<DropEnter>>", lambda ev, k=key: self._dnd_glow(k, True, ev))
+                w.dnd_bind("<<DropLeave>>", lambda ev, k=key: self._dnd_glow(k, False, ev))
+        for e in self.entries.values():
+            e.configure(placeholder_text="Zgjidh ose tërhiq dosjen këtu...")
+        self.dnd_hint.configure(text="Mund ta tërheqësh dosjen me fatura direkt mbi dritare")
+
+    def _dnd_glow(self, key, on, ev=None):
+        self.entries[key].configure(border_color=ACCENT if on else ctk.ThemeManager.theme["CTkEntry"]["border_color"])
+        return ev.action if ev is not None else None
+
+    def _on_drop(self, ev, key):
+        for k in self.entries:
+            self._dnd_glow(k, False)
+        paths = [Path(x) for x in self.tk.splitlist(ev.data) if x]
+        if not paths:
+            return ev.action
+        p = paths[0]
+        if key == "out":
+            self.out_var.set(str(p if p.is_dir() else p.parent))
+            self.status.configure(text=f"Dosja e kopjeve: {self.out_var.get()}")
+        elif p.is_dir() or p.suffix.lower() == ".pdf":
+            self._set_input(p)
+            more = f"  (u mor vetëm i pari nga {len(paths)})" if len(paths) > 1 else ""
+            self.status.configure(text=f"Faturat: {p}{more}  ·  shtyp \"Fillo\".")
+        else:
+            messagebox.showinfo(APP_NAME, "Tërhiq një dosje me fatura (ose një PDF).")
+        return ev.action
 
     def _pick_out(self):
         d = filedialog.askdirectory(title="Zgjidh dosjen e kopjeve", initialdir=self.out_var.get() or None)
