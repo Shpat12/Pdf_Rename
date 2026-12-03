@@ -1,0 +1,8 @@
+pymupdf>=1.24
+rapidocr>=3.0
+opencv-python-headless>=4.8
+numpy>=1.24
+# CPU (default):
+onnxruntime>=1.17
+# GPU NVIDIA: hiq "onnxruntime" dhe instalo "onnxruntime-gpu" ne vend te tij.
+# GPU ne Windows (NVIDIA/AMD/Intel): hiq "onnxruntime" dhe instalo "onnxruntime-directml".
