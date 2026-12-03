@@ -12,14 +12,14 @@ if not exist .venv\Scripts\python.exe (
 )
 call .venv\Scripts\activate.bat || goto :err
 
-echo [2/3] Instaloj paketat (CPU + OpenVINO) dhe PyInstaller ...
+echo [2/3] Instaloj paketat dhe PyInstaller ...
 python -m pip install --upgrade pip >nul
 python -m pip install -r requirements.txt pyinstaller || goto :err
 
 echo [3/3] Ndertoj PdfRename.exe (disa minuta) ...
 pyinstaller --noconfirm --clean --log-level WARN --windowed --name PdfRename ^
-    --collect-all rapidocr --collect-all openvino --collect-binaries onnxruntime ^
-    --collect-data customtkinter ^
+    --collect-all rapidocr --collect-all openvino --collect-data customtkinter ^
+    --exclude-module onnxruntime ^
     --hidden-import pdf_rename app.py || goto :err
 
 echo.

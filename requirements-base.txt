@@ -1,7 +1,0 @@
-# Te perbashketa per te gjitha variantet (mos e instalo vetem kete).
-pymupdf>=1.24
-rapidocr>=3.4
-opencv-python-headless>=4.8
-numpy>=1.24
-openvino>=2024.0
-customtkinter>=5.2

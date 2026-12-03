@@ -1,4 +1,0 @@
-# GPU NVIDIA (Windows/Linux). Sjell vete CUDA 12 + cuDNN 9 nga pip; duhet vetem driver-i NVIDIA.
-# Perfshin edhe CPU-ne, keshtu benchmark.py mund te krahasoje CPU / OpenVINO / GPU.
--r requirements-base.txt
-onnxruntime-gpu[cuda,cudnn]>=1.21

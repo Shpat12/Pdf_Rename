@@ -1,3 +1,0 @@
-# GPU ne Windows 10/11 (NVIDIA, AMD ose Intel) me DirectML.
--r requirements-base.txt
-onnxruntime-directml>=1.17

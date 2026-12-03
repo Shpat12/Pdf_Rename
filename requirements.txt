@@ -1,4 +1,6 @@
-# CPU (Intel/AMD). Per GPU perdor requirements-nvidia.txt ose requirements-directml.txt
-# NE NJE MJEDIS TJETER (venv): paketat onnxruntime / -gpu / -directml perplasen mes tyre.
--r requirements-base.txt
-onnxruntime>=1.17
+pymupdf>=1.24
+rapidocr>=3.4
+openvino>=2024.0
+opencv-python-headless>=4.8
+numpy>=1.24
+customtkinter>=5.2
