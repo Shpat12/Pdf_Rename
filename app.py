@@ -377,6 +377,8 @@ class App(ctk.CTk):
     def _insert(self, r):
         if r.status == "OK":
             num = f"NR. {r.number}"
+        elif getattr(r, "duplicate", False):  # u lexua sakte, por numri perseritet
+            num = f"NR. {r.number}  ({r.error})"
         elif r.number:  # u gjet, por s'eshte i sigurt
             num = f"NR. {r.number} ?  ({r.error})" if r.error else f"NR. {r.number} ?"
         else:
@@ -444,7 +446,8 @@ class App(ctk.CTk):
         # Shpejtesia pa ngarkimin e modelit (nese ka >1 fature), ndryshe koha totale / fature.
         speed = self.last_speed if self.last_speed is not None else s.seconds / max(done, 1)
         self.st_speed.set(f"{speed:.2f}" if done else "-", note=f"gjithsej {fmt_time(s.seconds)}")
-        txt = (f"Përfundoi: {s.ok} OK, {s.review} për kontroll  ·  {s.seconds:.1f} s gjithsej  ·  "
+        dup = f" (nga këto {s.duplicates} me numër të përsëritur)" if s.duplicates else ""
+        txt = (f"Përfundoi: {s.ok} OK, {s.review} për kontroll{dup}  ·  {s.seconds:.1f} s gjithsej  ·  "
                f"{s.device}")
         if s.stopped:
             txt = f"U ndal pas {done} nga {s.total} faturave.  " + txt

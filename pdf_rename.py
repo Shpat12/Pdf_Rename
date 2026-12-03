@@ -489,7 +489,8 @@ class Row:
     method: str
     score: float
     seconds: float
-    error: str
+    error: str           # arsyeja kur statusi eshte REVIEW
+    duplicate: bool = False  # numri u gjet sakte, por e ka edhe nje fature tjeter
 
 
 @dataclass
@@ -502,6 +503,7 @@ class Summary:
     output: Path | None = None
     report: Path | None = None
     stopped: bool = False
+    duplicates: int = 0
 
 
 def _is_output(f: Path, base: Path, out: Path) -> bool:
@@ -542,6 +544,7 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
     rows = []
     rois, hits = load_zones(zones_file) if zones_file else ([], {})
     run_hits = {}  # anet e kesaj pune (zevendesojne te vjetrat, qe te ndjekin shabllonin aktual)
+    seen = {}  # numri -> fatura e pare me kete numer ne kete pune
     gen = run_files(files, w, th, verify, min_score, rois, hits)
     try:
         for i, res in enumerate(gen, 1):
@@ -550,14 +553,26 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
                 remember(rois, res.box)  # vetem zonat e verifikuara ruhen per heren tjeter
                 if res.method in _SIDES:
                     run_hits[res.method] = run_hits.get(res.method, 0) + 1
+            error, dup = res.error, False
             if res.number and res.verified:
-                new = place(p, out, to_filename(res.number, prefix, sep), dry_run)
+                # Numer i perseritur -> per kontroll (zakonisht fature e dyfishte ose gabim).
+                name = to_filename(res.number, prefix, sep)
+                first = seen.get(res.number)
+                if first is not None:
+                    error, dup = f"numër i përsëritur: e njëjtë me {first}", True
+                elif (out / name).exists() and _sha1(out / name) != _sha1(p):
+                    # Kopje nga nje pune e meparshme, por nga nje fature tjeter.
+                    error, dup = f"numri ekziston tashmë te kopjet: {name}", True
+                else:
+                    seen[res.number] = str(p.relative_to(base)) if base in p.parents else p.name
+            if res.number and res.verified and not dup:
+                new = place(p, out, name, dry_run)
                 status = "OK"
             else:
                 new = place(p, out, review_name(p), dry_run)
                 status = "REVIEW"
             row = Row(p.name, res.number or "", new, status, res.method, round(res.score, 4),
-                      round(res.seconds, 3), res.error)
+                      round(res.seconds, 3), error, dup)
             rows.append(row)
             if on_result:
                 on_result(row, i, len(files))
@@ -572,13 +587,14 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
         save_zones(rois, run_hits or hits, zones_file)
     summ.ok = sum(r.status == "OK" for r in rows)
     summ.review = len(rows) - summ.ok
+    summ.duplicates = sum(r.duplicate for r in rows)
     if not dry_run and rows:
         out.mkdir(parents=True, exist_ok=True)
         summ.report = out / "raporti.csv"
         with open(summ.report, "w", newline="", encoding="utf-8-sig") as f:
             wr = csv.writer(f)
             wr.writerow(["skedari", "numri", "emri_i_ri", "statusi", "metoda", "score",
-                         "sekonda", "gabimi"])
+                         "sekonda", "arsyeja"])
             wr.writerows([[r.file, r.number, r.new_name, r.status, r.method, r.score,
                            r.seconds, r.error] for r in rows])
     return summ
@@ -606,7 +622,7 @@ def main(argv=None):
     def on_result(r: Row, i, n):
         tag = f"NR. {r.number}" if r.number else r.error
         if r.number and r.error:
-            tag += f" ? ({r.error})"
+            tag += f"  ({r.error})" if r.duplicate else f" ? ({r.error})"
         print(f"[{r.status:6}] {r.file:40} -> {r.new_name:30} {tag}  "
               f"({r.method or '-'}, {r.score:.3f}, {r.seconds:.2f}s)")
 
@@ -619,7 +635,8 @@ def main(argv=None):
     if not s.total:
         print("S'ka PDF per te perpunuar.")
         return 1
-    print(f"\nPerfundoi: {s.ok}/{s.total} OK, {s.review} per kontroll (*{REVIEW_SUFFIX}.pdf). "
+    dup = f", nga keto {s.duplicates} me numer te perseritur" if s.duplicates else ""
+    print(f"\nPerfundoi: {s.ok}/{s.total} OK, {s.review} per kontroll (*{REVIEW_SUFFIX}.pdf){dup}. "
           f"Koha: {s.seconds:.1f}s ({s.seconds / s.total:.2f}s/fature)")
     print(f"Kopjet: {s.output}")
     return 0 if s.ok == s.total else 2

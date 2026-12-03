@@ -23,10 +23,12 @@ Dosjen `dist\PdfRename` mund ta kopjosh në çdo PC me Windows, pa Python.
 |---|---|
 | `NR. 1-2_0274807.pdf` | fatura e lexuar dhe e verifikuar |
 | `0274807_Per_Kontroll.pdf` | fatura që s'u lexua me siguri: emri i vjetër + `_Per_Kontroll`, për kontroll me sy |
-| `raporti.csv` | për çdo faturë: numri, emri i ri, statusi, arsyeja |
+| `raporti.csv` | për çdo faturë: numri, emri i ri, statusi, arsyeja (kolona `arsyeja`) |
 
 * **Përfshi edhe nëndosjet**: lexon edhe PDF-të në dosjet brenda dosjes së zgjedhur.
-* Nëse dy fatura kanë të njëjtin numër, e dyta merr ` (2)`. Kopjet që ekzistojnë nuk kopjohen sërish.
+* **Numër i përsëritur**: nëse dy fatura kanë të njëjtin numër (ose numri ekziston tashmë te kopjet nga
+  një faturë tjetër), e dyta shkon `_Per_Kontroll` me arsyen, p.sh. `numër i përsëritur: e njëjtë me 0274807.pdf`.
+* Kopjet që ekzistojnë nuk kopjohen sërish, kështu programi mund të niset sa herë të duash mbi të njëjtën dosje.
 * Programi mban mend ku ishte numri në faqe (`%USERPROFILE%\.pdf_rename_zonat.json`), kështu edhe
   fatura e parë e punës së ardhshme lexohet shpejt. Nëse aty s'e gjen, kërkon në anët dhe në gjithë faqen.
   Fshirja e këtij skedari s'prish asgjë: programi e mëson zonën sërish.
