@@ -11,7 +11,11 @@ Punon vetëm në CPU (OpenVINO + PP-OCRv6 small), pa internet.
 
 ## Ndërtimi i programit (një herë)
 
-Duhet Python 3.10+. Dopio-klik te **`build_exe.bat`** (ose nga PowerShell: `.\build_exe.bat`).
+Duhet Python **3.10 – 3.14** (rekomandohet 3.13). Python 3.15 ende s'ka të gjitha paketat të gatshme dhe
+do të kërkonte Visual Studio; `build_exe.bat` e kapërcen vetë dhe, nëse s'ka version të përshtatshëm,
+ofron ta instalojë Python 3.13 (`py install 3.13`). Nuk nevojitet Visual Studio.
+
+Dopio-klik te **`build_exe.bat`** (ose nga PowerShell: `.\build_exe.bat`).
 
 Programi krijohet **në dosjen prind** të projektit:
 

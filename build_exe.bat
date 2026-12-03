@@ -25,19 +25,37 @@ if exist "%OUT%\" if not exist "%OUT%\PdfRename.exe" (
     echo Nuk e prek. Zhvendose ose riemertoje dhe provo perseri.
     goto :err
 )
-where python >nul 2>nul || (
-    echo GABIM: Python nuk u gjet. Instaloje nga python.org ^(shenjo "Add python.exe to PATH"^).
+REM Python 3.10 - 3.14: per keto ka paketa te gatshme (pa Visual Studio / kompilim).
+REM Python 3.15 ende jo (p.sh. pyclipper) -> pip do te kerkonte Visual C++.
+call :find_python
+if not defined PY (
+    echo.
+    echo Nuk u gjet Python 3.10 - 3.14 ^(versionet me te reja si 3.15 ende s'kane paketat e gatshme^).
+    where py >nul 2>nul && (
+        choice /c PJ /n /m "Ta instaloj Python 3.13 tani (py install 3.13)? [P = po / J = jo] "
+        if not errorlevel 2 (
+            py install 3.13
+            call :find_python
+        )
+    )
+)
+if not defined PY (
+    echo GABIM: instalo Python 3.13 nga https://www.python.org/downloads/ ^(versioni 3.13.x^)
+    echo        ose me komanden:  py install 3.13
+    echo        Pastaj nise perseri build_exe.bat. Python 3.15 mund te mbetet i instaluar.
     goto :err
 )
+echo Perdor: %PY%  ^(%PYVER%^)
 
 if exist "%TMPB%" rmdir /s /q "%TMPB%"
 echo [1/4] Krijoj mjedisin e perkohshem ne %TMPB% ...
-python -m venv "%TMPB%\venv" || goto :err
+%PY% -m venv "%TMPB%\venv" || goto :err
 call "%TMPB%\venv\Scripts\activate.bat" || goto :err
 
 echo [2/4] Instaloj paketat dhe PyInstaller (disa minuta) ...
 python -m pip install --upgrade pip >nul
-python -m pip install -r requirements.txt pyinstaller || goto :err
+REM --only-binary: vetem paketa te gatshme, kurre kompilim (pa Visual Studio).
+python -m pip install --only-binary=:all: -r requirements.txt pyinstaller || goto :err
 
 echo [3/4] Ndertoj PdfRename.exe ...
 pyinstaller --noconfirm --clean --log-level WARN --windowed --name PdfRename ^
@@ -68,6 +86,21 @@ REM (goto) mbyll skriptin para fshirjes, qe Windows ta lejoje.
 
 :done
 pause
+exit /b 0
+
+:find_python
+REM Gjen Python-in: 3.13 (i testuar), 3.12, 3.14, 3.11, 3.10; pastaj "python" nese eshte 3.10 - 3.14.
+set "PY="
+set "PYVER="
+for %%V in (3.13 3.12 3.14 3.11 3.10) do (
+    if not defined PY (
+        py -%%V -c "import sys" <nul >nul 2>nul && set "PY=py -%%V"
+    )
+)
+if not defined PY (
+    python -c "import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] <= (3, 14) else 1)" <nul >nul 2>nul && set "PY=python"
+)
+if defined PY for /f "delims=" %%A in ('%PY% -c "import sys; print(sys.version.split()[0])"') do set "PYVER=Python %%A"
 exit /b 0
 
 :err
