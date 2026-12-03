@@ -11,8 +11,17 @@ Punon vetëm në CPU (OpenVINO + PP-OCRv6 small), pa internet.
 
 ## Ndërtimi i programit (një herë)
 
-Duhet Python 3.10+. Dopio-klik te **`build_exe.bat`**. Rezultati është `dist\PdfRename\PdfRename.exe`.
-Dosjen `dist\PdfRename` mund ta kopjosh në çdo PC me Windows, pa Python.
+Duhet Python 3.10+. Dopio-klik te **`build_exe.bat`** (ose nga PowerShell: `.\build_exe.bat`).
+
+Programi krijohet **në dosjen prind** të projektit:
+
+```
+...\work\Pdf_Rename-...\build_exe.bat   ->   ...\work\PdfRename\PdfRename.exe
+```
+
+Python-i, paketat dhe skedarët e ndërtimit krijohen në `%TEMP%` dhe fshihen në fund. Në fund pyet
+nëse do të fshihet edhe dosja e projektit (kodi mbetet në GitHub). Të duhet vetëm dosja `PdfRename`
+(`PdfRename.exe` + `_internal`): mund ta kopjosh në çdo PC me Windows, pa Python dhe pa internet.
 
 ## Përdorimi
 
