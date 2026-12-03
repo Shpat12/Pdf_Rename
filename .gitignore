@@ -3,3 +3,6 @@ __pycache__/
 .venv/
 renamed/
 benchmark_rezultatet.csv
+build/
+dist/
+*.spec

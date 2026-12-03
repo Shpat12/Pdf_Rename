@@ -14,13 +14,15 @@ Si punon (nga me e shpejta te me e ngadalta, ndalet sapo gjen numrin):
   6. Verifikim: zona e numrit lexohet perseri e zmadhuar 2x; nese dy leximet
      nuk perputhen, fatura shkon ne dosjen _REVIEW per kontroll manual.
 
-CPU: shume procese paralele (nje motor OCR per proces).
-GPU: onnxruntime-gpu (NVIDIA/CUDA) ose onnxruntime-directml (Windows, cdo GPU).
+Origjinalet nuk preken kurre: cdo fature KOPJOHET me emrin e ri.
+
+Pajisja (default): CPU me OpenVINO + modeli PP-OCRv6 small (pa OpenVINO: onnxruntime).
+GPU vetem me kerkese: --device gpu | cuda | dml.
 
 Perdorimi:
+  python pdf_rename.py FATURAT/                 # kopjet ne FATURAT/renamed
   python pdf_rename.py FATURAT/ -o DALJA/
-  python pdf_rename.py FATURAT/ -o DALJA/ --device gpu
-  python pdf_rename.py FATURAT/ --move            # riemerton ne vend
+  python app.py                                 # programi me dritare
 """
 from __future__ import annotations
 
@@ -217,12 +219,12 @@ def active_provider(engine) -> str:
 
 
 def resolve_device(requested: str, model: str = "small", quiet: bool = False) -> str:
-    """Zgjedh pajisjen reale. auto: CUDA > DirectML > OpenVINO > CPU.
+    """Zgjedh pajisjen reale. auto: OpenVINO > CPU (onnxruntime).
     Per GPU e verifikon qe OCR-ja punon vertet aty (perndryshe kalon te CPU)."""
     avail = available_devices()
     say = (lambda *a: None) if quiet else print
     if requested == "auto":
-        order = ["cuda", "dml", "openvino", "cpu"]
+        order = ["openvino", "cpu"]  # zgjedhja e testuar: OpenVINO; GPU vetem me kerkese
     elif requested == "gpu":
         order = ["cuda", "dml"]
     else:
@@ -450,13 +452,15 @@ def unique_target(target: Path, src: Path) -> Path | None:
         k += 1
 
 
-def place(src: Path, dst_dir: Path, name: str, move: bool, dry: bool) -> str:
-    dst_dir.mkdir(parents=True, exist_ok=True) if not dry else None
+def place(src: Path, dst_dir: Path, name: str, dry: bool = False) -> str:
+    """KOPJON src te dst_dir/name (origjinali nuk preket kurre)."""
+    if not dry:
+        dst_dir.mkdir(parents=True, exist_ok=True)
     target = unique_target(dst_dir / name, src)
     if target is None:
         return "(ekziston)"
     if not dry:
-        (shutil.move if move else shutil.copy2)(src, target)
+        shutil.copy2(src, target)
     return target.name
 
 
@@ -478,7 +482,7 @@ def plan_workers(device: str, n_files: int, workers: int = 0):
     return max(1, min(n_files, workers or 2)), 2
 
 
-def run_files(files, device="cpu", model="small", workers=1, threads=1,
+def run_files(files, device="openvino", model="small", workers=1, threads=1,
               verify=True, min_score=0.80, full_page=False):
     """Gjeneron Result per cdo skedar (ne te njejtin rend)."""
     initargs = (device, model, threads, verify, min_score, full_page)
@@ -517,6 +521,91 @@ def list_pdfs(src: Path, recursive: bool = False):
         return [src], src.parent
     pat = "**/*" if recursive else "*"
     return sorted(p for p in src.glob(pat) if p.suffix.lower() == ".pdf" and p.is_file()), src
+
+
+@dataclass
+class Row:
+    file: str
+    number: str
+    new_name: str
+    status: str          # OK | REVIEW
+    method: str
+    score: float
+    seconds: float
+    error: str
+
+
+@dataclass
+class Summary:
+    total: int = 0
+    ok: int = 0
+    review: int = 0
+    seconds: float = 0.0
+    device: str = ""
+    output: Path | None = None
+    review_dir: Path | None = None
+    report: Path | None = None
+    stopped: bool = False
+
+
+def process_folder(input_path, output=None, recursive=False, device="auto", model="small",
+                   workers=0, verify=True, min_score=0.80, dry_run=False, sep="_",
+                   prefix="NR. ", on_start=None, on_result=None, should_stop=None) -> Summary:
+    """Perpunon nje dosje (ose nje PDF). Perdoret nga rreshti i komandes dhe nga programi.
+    on_start(n, device_label, workers, threads); on_result(row, i, n); should_stop() -> bool."""
+    files, base = list_pdfs(Path(input_path), recursive)
+    out = Path(output) if output else base / "renamed"
+    if out.resolve() == base.resolve():
+        raise ValueError("Dosja e daljes duhet te jete ndryshe nga dosja e faturave "
+                         "(origjinalet nuk preken, krijohen kopje).")
+    files = [f for f in files if out.resolve() not in f.resolve().parents and "_REVIEW" not in f.parts]
+    review = out / "_REVIEW"
+    summ = Summary(total=len(files), output=out, review_dir=review)
+    if not files:
+        return summ
+
+    dev = resolve_device(device, model)
+    w, th = plan_workers(dev, len(files), workers)
+    summ.device = DEVICE_LABEL[dev]
+    if on_start:
+        on_start(len(files), summ.device, w, th)
+
+    t0 = time.perf_counter()
+    rows = []
+    gen = run_files(files, dev, model, w, th, verify, min_score)
+    try:
+        for i, res in enumerate(gen, 1):
+            p = Path(res.src)
+            if res.number and res.verified:
+                new = place(p, out, to_filename(res.number, prefix, sep), dry_run)
+                status = "OK"
+            else:
+                new = place(p, review, p.name, dry_run)
+                status = "REVIEW"
+            row = Row(p.name, res.number or "", new, status, res.method, round(res.score, 4),
+                      round(res.seconds, 3), res.error)
+            rows.append(row)
+            if on_result:
+                on_result(row, i, len(files))
+            if should_stop and should_stop():
+                summ.stopped = True
+                break
+    finally:
+        gen.close()
+
+    summ.seconds = time.perf_counter() - t0
+    summ.ok = sum(r.status == "OK" for r in rows)
+    summ.review = len(rows) - summ.ok
+    if not dry_run and rows:
+        out.mkdir(parents=True, exist_ok=True)
+        summ.report = out / "raporti.csv"
+        with open(summ.report, "w", newline="", encoding="utf-8-sig") as f:
+            wr = csv.writer(f)
+            wr.writerow(["skedari", "numri", "emri_i_ri", "statusi", "metoda", "score",
+                         "sekonda", "gabimi"])
+            wr.writerows([[r.file, r.number, r.new_name, r.status, r.method, r.score,
+                           r.seconds, r.error] for r in rows])
+    return summ
 
 
 def check():
@@ -579,22 +668,21 @@ def check():
 # Main
 # --------------------------------------------------------------------------- #
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Riemerto faturat PDF sipas numrit 'NR. x-y/zzzzzzz'.")
+    ap = argparse.ArgumentParser(
+        description="Kopjon faturat PDF me emrin e numrit 'NR. x-y/zzzzzzz' (origjinalet nuk preken).")
     ap.add_argument("input", type=Path, nargs="?", help="Dosja me PDF (ose nje PDF e vetme)")
-    ap.add_argument("-o", "--output", type=Path, help="Dosja e daljes (default: INPUT/renamed)")
+    ap.add_argument("-o", "--output", type=Path, help="Dosja e kopjeve (default: INPUT/renamed)")
     ap.add_argument("--device", choices=["auto", "cpu", "openvino", "gpu", "cuda", "dml"], default="auto",
-                    help="auto (default): CUDA > DirectML > OpenVINO > CPU. gpu: CUDA ose DirectML.")
+                    help="auto (default): OpenVINO, pa te onnxruntime. GPU vetem me kerkese.")
     ap.add_argument("--model", choices=["small", "tiny"], default="small",
                     help="PP-OCRv6 small (default, me i sigurt) ose tiny (me i shpejte)")
     ap.add_argument("--workers", type=int, default=0, help="Procese paralele (default: auto)")
-    ap.add_argument("--move", action="store_true", help="Leviz/riemerto ne vend te kopjimit")
     ap.add_argument("--recursive", "-r", action="store_true", help="Kerko edhe ne nendosje")
     ap.add_argument("--sep", default="_", help="Zevendesuesi i '/' ne emer (default '_')")
     ap.add_argument("--prefix", default="NR. ", help="Parashtesa e emrit (default 'NR. ')")
     ap.add_argument("--min-score", type=float, default=0.80, help="Besueshmeria minimale e OCR")
     ap.add_argument("--no-verify", action="store_true", help="Pa leximin e dyte verifikues (pak me shpejt)")
-    ap.add_argument("--full-page", action="store_true", help="OCR gjithmone ne gjithe faqen (me ngadale; per teste)")
-    ap.add_argument("--dry-run", action="store_true", help="Vetem shfaq, mos krijo skedare")
+    ap.add_argument("--dry-run", action="store_true", help="Vetem shfaq, mos krijo kopje")
     ap.add_argument("--check", action="store_true", help="Trego pajisjet (CPU/GPU) dhe a punojne")
     args = ap.parse_args(argv)
 
@@ -604,53 +692,31 @@ def main(argv=None):
     if args.input is None:
         ap.error("jep dosjen me PDF (ose --check)")
 
-    files, base = list_pdfs(args.input, args.recursive)
-    # --move pa -o: riemerto ne vend. Perndryshe: kopjo te INPUT/renamed.
-    out = args.output or (base if args.move else base / "renamed")
-    if out.resolve() != base.resolve():  # mos e riperpuno dosjen e daljes
-        files = [f for f in files if out.resolve() not in f.resolve().parents]
-    files = [f for f in files if "_REVIEW" not in f.parts]
-    if not files:
+    def on_start(n, label, w, th):
+        print(f"{n} PDF | pajisja: {label} | modeli: PP-OCRv6 {args.model} | procese: {w} x {th} thread")
+
+    def on_result(r: Row, i, n):
+        tag = f"NR. {r.number}" if r.number else r.error
+        print(f"[{r.status:6}] {r.file:40} -> {r.new_name:30} {tag}  "
+              f"({r.method or '-'}, {r.score:.3f}, {r.seconds:.2f}s)")
+
+    try:
+        s = process_folder(args.input, args.output, args.recursive, args.device, args.model,
+                           args.workers, not args.no_verify, args.min_score, args.dry_run,
+                           args.sep, args.prefix, on_start, on_result)
+    except ValueError as e:
+        print(f"GABIM: {e}")
+        return 1
+    if not s.total:
         print("S'ka PDF per te perpunuar.")
         return 1
-    review = out / "_REVIEW"
-
-    device = resolve_device(args.device, args.model)
-    workers, threads = plan_workers(device, len(files), args.workers)
-    print(f"{len(files)} PDF | pajisja: {DEVICE_LABEL[device]} | modeli: PP-OCRv6 {args.model} | "
-          f"procese: {workers} x {threads} thread")
-
-    t0 = time.perf_counter()
-    rows = []
-    for res in run_files(files, device, args.model, workers, threads,
-                         not args.no_verify, args.min_score, args.full_page):
-        p = Path(res.src)
-        if res.number and res.verified:
-            name = to_filename(res.number, args.prefix, args.sep)
-            new = place(p, out, name, args.move, args.dry_run)
-            status = "OK"
-        else:
-            new = place(p, review, p.name, False, args.dry_run)  # origjinali mbetet
-            status = "REVIEW"
-        tag = f"NR. {res.number}" if res.number else res.error
-        print(f"[{status:6}] {p.name:40} -> {new:30} {tag}  "
-              f"({res.method or '-'}, {res.score:.3f}, {res.seconds:.2f}s)")
-        rows.append([p.name, res.number or "", new, status, res.method, f"{res.score:.4f}",
-                     res.verified, f"{res.seconds:.3f}", res.error])
-
-    dt = time.perf_counter() - t0
-    ok = sum(r[3] == "OK" for r in rows)
-    if not args.dry_run:
-        out.mkdir(parents=True, exist_ok=True)
-        with open(out / "raporti.csv", "w", newline="", encoding="utf-8-sig") as f:
-            w = csv.writer(f)
-            w.writerow(["skedari", "numri", "emri_i_ri", "statusi", "metoda", "score",
-                        "verifikuar", "sekonda", "gabimi"])
-            w.writerows(rows)
-    print(f"\nPerfundoi: {ok}/{len(rows)} OK, {len(rows) - ok} per kontroll ne "
-          f"'{review}'. Koha: {dt:.1f}s ({dt / len(rows):.2f}s/fature)")
-    return 0 if ok == len(rows) else 2
+    print(f"\nPerfundoi: {s.ok}/{s.total} OK, {s.review} per kontroll ne '{s.review_dir}'. "
+          f"Koha: {s.seconds:.1f}s ({s.seconds / s.total:.2f}s/fature)")
+    print(f"Kopjet: {s.output}")
+    return 0 if s.ok == s.total else 2
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()  # per PdfRename.exe (PyInstaller)
     sys.exit(main())

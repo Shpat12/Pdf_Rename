@@ -1,132 +1,99 @@
-# pdf_rename: riemërtimi i faturave sipas numrit
+# PDF Rename: faturat sipas numrit
 
-Skripti lexon numrin e faturës (p.sh. `NR. 1-2/0274807`) nga PDF-të e skanuara
-dhe krijon një kopje të secilës PDF me emrin e numrit të saj:
+Programi lexon numrin e faturës (p.sh. `NR. 1-2/0274807`) nga PDF-të e skanuara dhe
+krijon një **kopje** të secilës me emrin e numrit:
 
 ```
-0274807.pdf  ->  renamed/NR. 1-2_0274807.pdf
+C:\Faturat\0274807.pdf  ->  C:\Faturat\renamed\NR. 1-2_0274807.pdf
 ```
 
-> Shenja `/` **nuk lejohet** në emrat e skedarëve (as në Windows, as në Linux/Mac),
-> prandaj zëvendësohet me `_`. Mund ta ndryshoni me `--sep -`.
+* **Origjinalet nuk preken kurrë**: krijohen vetëm kopje në një dosje tjetër.
+* Shenja `/` nuk lejohet në emra skedarësh, prandaj bëhet `_`.
+* OCR: **PP-OCRv6 small** me **OpenVINO** në CPU, zgjedhur pas krahasimit me 10+ motorë.
 
-## Hapat (Windows)
+## 1. Programi (PdfRename.exe)
 
-Duhet Python 3.10-3.12 (python.org, gjatë instalimit zgjidh "Add Python to PATH").
+### Ndërtimi (një herë, në PC me Python 3.10+)
 
-**1. Shkarko projektin**: në GitHub hap `Shpat12/Pdf_Rename`, zgjidh degën
-`claude/nifty-darwin-9p0z71`, pastaj **Code -> Download ZIP** dhe hape ZIP-in. Ose me git:
+Dopio-klik te **`build_exe.bat`**. Krijon `.venv`, instalon paketat dhe ndërton:
 
-```bash
-git clone -b claude/nifty-darwin-9p0z71 https://github.com/Shpat12/Pdf_Rename.git
+```
+dist\PdfRename\PdfRename.exe
 ```
 
-**2. Instalo**: zgjidh variantin sipas kompjuterit (në CMD/PowerShell, brenda dosjes `Pdf_Rename`):
+Dosjen `dist\PdfRename` mund ta kopjosh (ose ta bësh ZIP) në çdo PC me Windows, pa Python.
+Modelet OCR janë brenda, kështu që programi punon pa internet.
 
-| Kompjuteri | Skedari |
+> Windows Defender ndonjëherë paralajmëron për programe të reja të ndërtuara me PyInstaller.
+> Zgjidh "More info -> Run anyway" ose shtoje dosjen te përjashtimet.
+
+### Përdorimi
+
+1. Hap `PdfRename.exe`.
+2. **Zgjidh...** dosjen me fatura. Dosja e kopjeve plotësohet vetë (`...\renamed`).
+3. **Fillo**. Tabela tregon çdo faturë: numrin, emrin e ri dhe statusin.
+4. Në fund: **Hap dosjen e kopjeve**.
+
+Pa e ndërtuar `.exe`: dopio-klik te **`Hap_programin.bat`** (duhet `.venv` me `requirements.txt`).
+
+### Çfarë del në dosjen e kopjeve
+
+| | |
 |---|---|
-| Vetëm CPU (Intel/AMD) | `requirements.txt` |
-| GPU **NVIDIA** | `requirements-nvidia.txt` (sjell vetë CUDA + cuDNN; duhet vetëm driver-i NVIDIA) |
-| GPU **AMD/Intel** (ose NVIDIA) në Windows | `requirements-directml.txt` |
+| `NR. 1-2_0274807.pdf` … | faturat e lexuara dhe të verifikuara |
+| `_REVIEW\` | faturat që s'u lexuan me siguri, për kontroll me sy (kopje me emrin origjinal) |
+| `raporti.csv` | për çdo faturë: numri, emri i ri, statusi, besueshmëria, koha |
+
+Nëse dy fatura kanë të njëjtin numër, e dyta merr ` (2)`. Nëse kopja identike ekziston tashmë,
+anashkalohet, kështu që programi mund të ekzekutohet sa herë të duash mbi të njëjtën dosje.
+
+## 2. Rreshti i komandës
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate
-pip install -r requirements-nvidia.txt
+pip install -r requirements.txt
+
+python pdf_rename.py C:\Faturat                 # kopjet te C:\Faturat\renamed
+python pdf_rename.py C:\Faturat -o D:\Kopjet     # dosje tjetër
+python pdf_rename.py C:\Faturat --dry-run        # vetëm shfaq, mos krijo asgjë
+python pdf_rename.py --check                     # trego CPU/GPU dhe a punojnë
+python tests\test_find_number.py                 # testi i regex-it -> OK
 ```
 
-> Mos i instalo dy variante në të njëjtin `.venv`: paketat `onnxruntime`, `onnxruntime-gpu` dhe
-> `onnxruntime-directml` përplasen. Për variant tjetër krijo një `.venv` tjetër.
-> Varianti GPU përmban edhe CPU-në, kështu mund t'i krahasosh të dyja në të njëjtin `.venv`.
+## 3. Si funksionon
 
-Herën e parë RapidOCR shkarkon modelet OCR (duhet internet). Pas kësaj punon pa internet.
+1. **PDF me tekst**: numri merret direkt (~1 ms). **PDF e skanuar**: JPEG-u nxirret pa rasterizim.
+2. **OCR vetëm aty ku duhet**: pas faturës së parë, programi mban mend zonën e numrit dhe lexon
+   vetëm atë copë (~0.1 s/faturë). Nëse s'e gjen aty, kërkon në 4 anët e faqes, pastaj në gjithë
+   faqen. Kështu punon edhe me faqe të rrotulluara 90°/180°/270°, të anuara ose të zhvendosura.
+3. **Ankora "NR."**: pranohet vetëm numri pas `NR.`, kështu nuk ngatërrohet me `201-85/201241`
+   ose me datat. Gabimet tipike të OCR-së (`O→0`, `l→1`, `S→5`, `B→8`) korrigjohen.
+4. **Verifikim i dyfishtë**: zona e numrit lexohet sërish e zmadhuar 2x. Nëse dy leximet s'përputhen,
+   ose besueshmëria është < 0.80, fatura shkon te `_REVIEW` dhe nuk merr emër të gabuar.
 
-**3. Kontrollo pajisjet**: tregon çfarë sheh skripti dhe nëse OCR-ja punon vërtet në GPU:
+## 4. Testet dhe matjet
+
+| Testi | Rezultati |
+|---|---|
+| 3 faturat origjinale + 26 variante (rrotullime, anime, zhurmë, JPEG 40, 150 DPI) | 0 gabime |
+| Stres-test me 90 PDF të dëmtuara (72 DPI, JPEG 5, turbullim, zhurmë, 12% kontrast, kombinime) | small: 82 OK, 8 `_REVIEW`, **0 numra të gabuar** |
+| 60 fatura, i7-9700 (8 bërthama), OpenVINO + small | **7.5 s gjithsej** (~0.08 s/faturë pas ngarkimit) |
+
+Krahasimi i motorëve OCR (Tesseract, EasyOCR, PaddleOCR, Florence-2, GOT-OCR, PP-OCR v4/v5/v6) dhe
+pajisjeve (CPU, OpenVINO, GPU NVIDIA): PP-OCRv6 + OpenVINO doli më i miri për këto fatura. GPU-ja
+(RTX 2060) s'jep përfitim të madh, sepse programi lexon vetëm një copë të vogël të faqes.
+
+## 5. Opsionale: GPU dhe krahasimi
+
+GPU-ja nuk përdoret si parazgjedhje. Për ta provuar, në një `.venv` të veçantë:
 
 ```bash
-python pdf_rename.py --check
+pip install -r requirements-nvidia.txt          # NVIDIA (CUDA + cuDNN nga pip)
+pip install -r requirements-directml.txt        # ose: çdo GPU në Windows
+python pdf_rename.py C:\Faturat --device gpu
+python benchmark.py C:\Faturat --full-page      # krahason të gjitha pajisjet dhe modelet
 ```
 
-Për NVIDIA duhet të shohësh `[OK ] GPU NVIDIA (CUDA) -> punon ne: CUDA`. Nëse shkruan `GABIM` ose
-`punon ne: CPU`, zakonisht duhet përditësuar driver-i NVIDIA.
-
-**4. Testi i regex-it**: duhet të shkruajë `OK`:
-
-```bash
-python tests\test_find_number.py
-```
-
-**5. Krahasimi CPU dhe GPU te faturat tuaja** (nuk kopjon e nuk riemërton asgjë):
-
-```bash
-python benchmark.py C:\Faturat --full-page
-```
-
-Mat çdo pajisje që punon (GPU, OpenVINO, CPU) me modelet `small` dhe `tiny`, dhe shkruan tabelën
-dhe `benchmark_rezultatet.csv`. Kolona `ndryshe nga i pari` duhet të jetë **0**, pra të gjitha
-pajisjet lexojnë të njëjtët numra. `--full-page` mat edhe OCR-në në gjithë faqen, ku GPU-ja ka
-më shumë përparësi. Për rezultat të besueshëm përdor të paktën 50 fatura.
-
-**6. Ekzekuto:**
-
-```bash
-python pdf_rename.py C:\Faturat
-```
-
-`--device auto` (default) zgjedh vetë: **CUDA > DirectML > OpenVINO > CPU**. Rreshti i parë i
-daljes tregon pajisjen. Nëse GPU-ja është instaluar por s'punon, skripti e shkruan dhe vazhdon me CPU.
-
-> Në Linux/Mac: `source .venv/bin/activate` në vend të `.venv\Scripts\activate`, dhe `/` në vend të `\`.
-
-## Përdorimi
-
-```bash
-python pdf_rename.py C:\Faturat                      # kopjon te C:\Faturat\renamed
-python pdf_rename.py C:\Faturat -o D:\Dalja           # dosje tjetër daljeje
-python pdf_rename.py C:\Faturat --device gpu          # detyro GPU (CUDA ose DirectML)
-python pdf_rename.py C:\Faturat --device cuda         # vetëm NVIDIA
-python pdf_rename.py C:\Faturat --device openvino     # CPU me OpenVINO
-python pdf_rename.py C:\Faturat --device cpu --workers 4
-python pdf_rename.py C:\Faturat --model tiny          # model më i shpejtë (më i vogël)
-python pdf_rename.py C:\Faturat --move                # riemërto origjinalet në vend (pa kopje)
-python pdf_rename.py C:\Faturat --dry-run             # vetëm shfaq, mos krijo asgjë
-```
-
-Në dalje:
-* `NR. 1-2_0274807.pdf` …: faturat e lexuara dhe të verifikuara.
-* `_REVIEW/`: faturat ku numri s'u gjet ose leximi s'u verifikua (kopje e origjinalit) për kontroll manual.
-  Kur skripti s'është i sigurt, nuk e riemërton faturën, por e lë për kontroll.
-* `raporti.csv`: për çdo faturë: numri, emri i ri, besueshmëria, metoda, koha.
-* Nëse dy fatura kanë të njëjtin numër, e dyta merr ` (2)`. Nëse kopja ekziston tashmë (identike), anashkalohet.
-
-## Si funksionon (saktësia + shpejtësia)
-
-1. **Shtresa e tekstit**: nëse PDF-ja ka tekst (jo skanim), numri merret direkt me regex (~1 ms).
-2. **Pa rasterizim**: JPEG-u i skanerit nxirret direkt nga PDF-ja.
-3. **OCR vetëm aty ku duhet**: pasi gjendet numri në faturën e parë, skripti mban mend zonën
-   dhe te faturat e tjera bën OCR vetëm në atë copë të vogël (~0.25 s/faturë). Nëse s'e gjen aty,
-   provon 4 shiritat anësorë (koka e faturës), pastaj gjithë faqen. Kështu punon edhe me faqe
-   të rrotulluara 90°/180°/270°, të anuara ose të zhvendosura.
-4. **Ankora "NR."**: pranohet vetëm numri pas `NR.`, kështu nuk ngatërrohet me `201-85/201241`
-   ose me datat. Gabimet tipike të OCR-së brenda shifrave (`O→0`, `l→1`, `S→5`, `B→8`) korrigjohen.
-5. **Verifikim i dyfishtë**: zona e numrit lexohet sërish e zmadhuar 2x. Nëse dy leximet nuk
-   përputhen, ose besueshmëria është < 0.80, fatura shkon te `_REVIEW`.
-6. **Paralelizëm**: me onnxruntime në CPU punojnë disa procese njëkohësisht. OpenVINO punon
-   më mirë me 1 proces dhe shumë thread. Në GPU punojnë 2 procese, që ndërsa njëri pret GPU-në,
-   tjetri hap PDF-në tjetër. Numrin e proceseve e ndryshon `--workers`.
-7. **CUDA**: kërkimi i algoritmeve cuDNN është vendosur `HEURISTIC`. Me parazgjedhjen
-   (`EXHAUSTIVE`) GPU-ja do riprovonte të gjithë algoritmet për çdo madhësi të re crop-i dhe do
-   ishte shumë e ngadalshme.
-
-## Testet
-
-Me 3 faturat origjinale + 26 variante (rrotullime 0/90/180/270°, anime ±3°, zhvendosje,
-zhurmë, JPEG cilësi 40, 150 DPI) + PDF me tekst + PDF pa numër: **0 gabime**. 28/28 u lexuan
-saktë dhe PDF-ja pa numër shkoi te `_REVIEW`.
-
-Shpejtësia (CPU me 4 bërthama, pa GPU): **60 fatura në ~20 s (~0.33 s/faturë)**, duke përfshirë
-ngarkimin e modelit. Me më shumë bërthama ose me GPU shkon edhe më shpejt.
-
-```bash
-python tests/test_find_number.py
-```
+Opsione të tjera: `--model tiny` (~40% më i shpejtë, pak më pak i qëndrueshëm te skanimet shumë
+të dobëta), `--device cpu` (onnxruntime pa OpenVINO), `--workers N`, `--recursive`.
