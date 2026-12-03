@@ -5,3 +5,4 @@ opencv-python-headless>=4.8
 numpy>=1.24
 customtkinter>=5.2
 tkinterdnd2>=0.4
+msvc-runtime; sys_platform == "win32"  # MSVCP140.dll per pymupdf (pa Visual C++ Redistributable)

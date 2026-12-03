@@ -57,14 +57,30 @@ python -m pip install --upgrade pip >nul
 REM --only-binary: vetem paketa te gatshme, kurre kompilim (pa Visual Studio).
 python -m pip install --only-binary=:all: -r requirements.txt pyinstaller || goto :err
 
+REM Runtime-i i Visual C++ (MSVCP140.dll etj.) futet brenda programit nga paketa msvc-runtime:
+REM pymupdf e kerkon, dhe Python-i nga python.org (ndryshe nga conda) nuk e ka.
+if not exist "%VIRTUAL_ENV%\Scripts\msvcp140.dll" (
+    echo GABIM: paketa msvc-runtime nuk solli MSVCP140.dll.
+    goto :err
+)
+
 echo [3/4] Ndertoj PdfRename.exe ...
 pyinstaller --noconfirm --clean --log-level WARN --windowed --name PdfRename ^
     --distpath "%PARENT%" --workpath "%TMPB%\build" --specpath "%TMPB%" ^
     --collect-all rapidocr --collect-all openvino --collect-data customtkinter ^
     --collect-all tkinterdnd2 ^
+    --add-binary "%VIRTUAL_ENV%\Scripts\msvcp140.dll;." ^
+    --add-binary "%VIRTUAL_ENV%\Scripts\msvcp140_1.dll;." ^
+    --add-binary "%VIRTUAL_ENV%\Scripts\msvcp140_2.dll;." ^
+    --add-binary "%VIRTUAL_ENV%\Scripts\vcruntime140.dll;." ^
+    --add-binary "%VIRTUAL_ENV%\Scripts\vcruntime140_1.dll;." ^
     --exclude-module onnxruntime ^
     --hidden-import pdf_rename app.py || goto :err
 call deactivate
+if not exist "%OUT%\_internal\msvcp140.dll" (
+    echo GABIM: MSVCP140.dll nuk u fut ne program.
+    goto :err
+)
 
 echo [4/4] Fshij skedaret e perkohshem ...
 rmdir /s /q "%TMPB%"
