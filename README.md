@@ -41,7 +41,7 @@ python pdf_rename.py C:\Faturat --dry-run             # vetëm shfaq, mos krijo 
 Në dalje:
 * `NR. 1-2_0274807.pdf` …: faturat e lexuara dhe të verifikuara.
 * `_REVIEW/`: faturat ku numri s'u gjet ose leximi s'u verifikua (kopje e origjinalit) për kontroll manual.
-  Skripti nuk jep kurrë emër të gabuar pa paralajmërim.
+  Kur skripti s'është i sigurt, nuk e riemërton faturën, por e lë për kontroll.
 * `raporti.csv`: për çdo faturë: numri, emri i ri, besueshmëria, metoda, koha.
 * Nëse dy fatura kanë të njëjtin numër, e dyta merr ` (2)`. Nëse kopja ekziston tashmë (identike), anashkalohet.
 
