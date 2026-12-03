@@ -555,10 +555,12 @@ def check():
         try:
             eng = make_engine(dev, 2)
             real = active_provider(eng)
+            for _ in range(3):  # ngrohje me te njejten madhesi (GPU: memorie + algoritmet cuDNN)
+                run_ocr(eng, img)
             t = time.perf_counter()
-            for _ in range(5):
+            for _ in range(10):
                 texts, _, _ = run_ocr(eng, img)
-            dt = (time.perf_counter() - t) / 5
+            dt = (time.perf_counter() - t) / 10
             hit = find_number(texts)
             ok = "OK " if real == dev and hit and hit[0] == "1-2/0274807" else "GABIM"
             print(f"[{ok}] {DEVICE_LABEL[dev]:22} -> punon ne: {real.upper():8} "
