@@ -222,11 +222,12 @@ class App(ctk.CTk):
         self.filter.set("Të gjitha")
         self.filter.pack(side="right")
 
-        cols = ("file", "number", "new", "status")
+        cols = ("file", "number", "new", "status", "reason")
         self.tree = ttk.Treeview(tcard, columns=cols, show="headings", style="App.Treeview")
-        for c, t, w in zip(cols, ("Skedari origjinal", "Numri", "Kopja", "Statusi"), (220, 230, 340, 130)):
+        for c, t, w in zip(cols, ("Skedari origjinal", "Numri", "Kopja", "Statusi", "Arsyeja"),
+                           (170, 140, 250, 125, 300)):
             self.tree.heading(c, text=t, anchor="w")
-            self.tree.column(c, width=w, anchor="w")
+            self.tree.column(c, width=w, minwidth=60, anchor="w", stretch=c in ("new", "reason"))
         self.tree.grid(row=1, column=0, sticky="nsew", padx=(18, 0), pady=(0, 18))
         sb = ctk.CTkScrollbar(tcard, command=self.tree.yview)
         sb.grid(row=1, column=1, sticky="ns", padx=(4, 10), pady=(0, 18))
@@ -375,17 +376,16 @@ class App(ctk.CTk):
         return f == "Të gjitha" or (f == "OK") == (status == "OK")
 
     def _insert(self, r):
-        if r.status == "OK":
+        if not r.number:
+            num = "-"
+        elif r.status == "OK" or getattr(r, "duplicate", False):
             num = f"NR. {r.number}"
-        elif getattr(r, "duplicate", False):  # u lexua sakte, por numri perseritet
-            num = f"NR. {r.number}  ({r.error})"
-        elif r.number:  # u gjet, por s'eshte i sigurt
-            num = f"NR. {r.number} ?  ({r.error})" if r.error else f"NR. {r.number} ?"
-        else:
-            num = r.error or "numri nuk u gjet"
+        else:  # u gjet, por s'eshte i sigurt
+            num = f"NR. {r.number} ?"
+        reason = "" if r.status == "OK" else (r.error or "numri nuk u gjet")
         st = "✔  OK" if r.status == "OK" else "⚠  Për kontroll"
         new = r.new_name if r.new_name != "(ekziston)" else f"{self._copy_name(r)}  (ekzistonte)"
-        iid = self.tree.insert("", "end", values=(r.file, num, new, st), tags=(r.status,))
+        iid = self.tree.insert("", "end", values=(r.file, num, new, st, reason), tags=(r.status,))
         self.iid_row[iid] = r
         return iid
 
