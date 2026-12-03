@@ -21,49 +21,60 @@ Duhet Python 3.10-3.12 (python.org, gjatë instalimit zgjidh "Add Python to PATH
 git clone -b claude/nifty-darwin-9p0z71 https://github.com/Shpat12/Pdf_Rename.git
 ```
 
-**2. Instalo** (në CMD/PowerShell, brenda dosjes `Pdf_Rename`):
+**2. Instalo**: zgjidh variantin sipas kompjuterit (në CMD/PowerShell, brenda dosjes `Pdf_Rename`):
+
+| Kompjuteri | Skedari |
+|---|---|
+| Vetëm CPU (Intel/AMD) | `requirements.txt` |
+| GPU **NVIDIA** | `requirements-nvidia.txt` (sjell vetë CUDA + cuDNN; duhet vetëm driver-i NVIDIA) |
+| GPU **AMD/Intel** (ose NVIDIA) në Windows | `requirements-directml.txt` |
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-nvidia.txt
 ```
 
-Herën e parë RapidOCR shkarkon modelet OCR (~31 MB, duhet internet). Pas kësaj punon pa internet.
+> Mos i instalo dy variante në të njëjtin `.venv`: paketat `onnxruntime`, `onnxruntime-gpu` dhe
+> `onnxruntime-directml` përplasen. Për variant tjetër krijo një `.venv` tjetër.
+> Varianti GPU përmban edhe CPU-në, kështu mund t'i krahasosh të dyja në të njëjtin `.venv`.
 
-**3. Testi**: duhet të shkruajë `OK`:
+Herën e parë RapidOCR shkarkon modelet OCR (duhet internet). Pas kësaj punon pa internet.
+
+**3. Kontrollo pajisjet**: tregon çfarë sheh skripti dhe nëse OCR-ja punon vërtet në GPU:
+
+```bash
+python pdf_rename.py --check
+```
+
+Për NVIDIA duhet të shohësh `[OK ] GPU NVIDIA (CUDA) -> punon ne: CUDA`. Nëse shkruan `GABIM` ose
+`punon ne: CPU`, zakonisht duhet përditësuar driver-i NVIDIA.
+
+**4. Testi i regex-it**: duhet të shkruajë `OK`:
 
 ```bash
 python tests\test_find_number.py
 ```
 
-**4. Ekzekuto me CPU:**
+**5. Krahasimi CPU dhe GPU te faturat tuaja** (nuk kopjon e nuk riemërton asgjë):
 
 ```bash
-python pdf_rename.py C:\Faturat --device cpu
+python benchmark.py C:\Faturat --full-page
 ```
 
-**5. GPU NVIDIA**: zëvendëso onnxruntime me versionin GPU (sjell vetë CUDA + cuDNN):
+Mat çdo pajisje që punon (GPU, OpenVINO, CPU) me modelet `small` dhe `tiny`, dhe shkruan tabelën
+dhe `benchmark_rezultatet.csv`. Kolona `ndryshe nga i pari` duhet të jetë **0**, pra të gjitha
+pajisjet lexojnë të njëjtët numra. `--full-page` mat edhe OCR-në në gjithë faqen, ku GPU-ja ka
+më shumë përparësi. Për rezultat të besueshëm përdor të paktën 50 fatura.
+
+**6. Ekzekuto:**
 
 ```bash
-pip uninstall -y onnxruntime
-pip install "onnxruntime-gpu[cuda,cudnn]"
-python -c "import onnxruntime as ort; print(ort.get_available_providers())"
+python pdf_rename.py C:\Faturat
 ```
 
-Rreshti i fundit duhet të tregojë `CUDAExecutionProvider`. Pastaj:
-
-```bash
-python pdf_rename.py C:\Faturat --device gpu
-```
-
-Rreshti i parë i daljes tregon ku po punon: `pajisja: CUDA` (GPU) ose `pajisja: CPU`.
-Nëse GPU-ja gjendet por CUDA/cuDNN s'punon, skripti e shkruan këtë dhe vazhdon me CPU.
-Pas instalimit të `onnxruntime-gpu`, `--device cpu` vazhdon të punojë, kështu mund t'i krahasoni
-të dyja në të njëjtën dosje (shih rreshtin `Koha:` në fund).
-
-**GPU AMD/Intel (vetëm Windows):** `pip uninstall -y onnxruntime` + `pip install onnxruntime-directml`
-pastaj `--device gpu` (do shfaqë `pajisja: DML`).
+`--device auto` (default) zgjedh vetë: **CUDA > DirectML > OpenVINO > CPU**. Rreshti i parë i
+daljes tregon pajisjen. Nëse GPU-ja është instaluar por s'punon, skripti e shkruan dhe vazhdon me CPU.
 
 > Në Linux/Mac: `source .venv/bin/activate` në vend të `.venv\Scripts\activate`, dhe `/` në vend të `\`.
 
@@ -72,8 +83,11 @@ pastaj `--device gpu` (do shfaqë `pajisja: DML`).
 ```bash
 python pdf_rename.py C:\Faturat                      # kopjon te C:\Faturat\renamed
 python pdf_rename.py C:\Faturat -o D:\Dalja           # dosje tjetër daljeje
-python pdf_rename.py C:\Faturat --device gpu          # detyro GPU
+python pdf_rename.py C:\Faturat --device gpu          # detyro GPU (CUDA ose DirectML)
+python pdf_rename.py C:\Faturat --device cuda         # vetëm NVIDIA
+python pdf_rename.py C:\Faturat --device openvino     # CPU me OpenVINO
 python pdf_rename.py C:\Faturat --device cpu --workers 4
+python pdf_rename.py C:\Faturat --model tiny          # model më i shpejtë (më i vogël)
 python pdf_rename.py C:\Faturat --move                # riemërto origjinalet në vend (pa kopje)
 python pdf_rename.py C:\Faturat --dry-run             # vetëm shfaq, mos krijo asgjë
 ```
@@ -97,8 +111,12 @@ Në dalje:
    ose me datat. Gabimet tipike të OCR-së brenda shifrave (`O→0`, `l→1`, `S→5`, `B→8`) korrigjohen.
 5. **Verifikim i dyfishtë**: zona e numrit lexohet sërish e zmadhuar 2x. Nëse dy leximet nuk
    përputhen, ose besueshmëria është < 0.80, fatura shkon te `_REVIEW`.
-6. **Paralelizëm**: në CPU punojnë disa procese njëkohësisht. Në GPU punon një proces, dhe
-   leximi i PDF-ve bëhet paralelisht në thread.
+6. **Paralelizëm**: me onnxruntime në CPU punojnë disa procese njëkohësisht. OpenVINO punon
+   më mirë me 1 proces dhe shumë thread. Në GPU punojnë 2 procese, që ndërsa njëri pret GPU-në,
+   tjetri hap PDF-në tjetër. Numrin e proceseve e ndryshon `--workers`.
+7. **CUDA**: kërkimi i algoritmeve cuDNN është vendosur `HEURISTIC`. Me parazgjedhjen
+   (`EXHAUSTIVE`) GPU-ja do riprovonte të gjithë algoritmet për çdo madhësi të re crop-i dhe do
+   ishte shumë e ngadalshme.
 
 ## Testet
 

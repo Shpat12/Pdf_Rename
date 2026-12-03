@@ -1,8 +1,4 @@
-pymupdf>=1.24
-rapidocr>=3.0
-opencv-python-headless>=4.8
-numpy>=1.24
-# CPU (default):
+# CPU (Intel/AMD). Per GPU perdor requirements-nvidia.txt ose requirements-directml.txt
+# NE NJE MJEDIS TJETER (venv): paketat onnxruntime / -gpu / -directml perplasen mes tyre.
+-r requirements-base.txt
 onnxruntime>=1.17
-# GPU NVIDIA: hiq "onnxruntime" dhe instalo "onnxruntime-gpu" ne vend te tij.
-# GPU ne Windows (NVIDIA/AMD/Intel): hiq "onnxruntime" dhe instalo "onnxruntime-directml".

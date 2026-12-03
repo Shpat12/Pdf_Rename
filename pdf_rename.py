@@ -123,24 +123,46 @@ def to_filename(number: str, prefix: str, sep: str) -> str:
 # --------------------------------------------------------------------------- #
 # OCR
 # --------------------------------------------------------------------------- #
-def detect_gpu_backend() -> str | None:
+DEVICES = ("cpu", "openvino", "cuda", "dml")
+DEVICE_LABEL = {"cpu": "CPU (onnxruntime)", "openvino": "CPU (OpenVINO)",
+                "cuda": "GPU NVIDIA (CUDA)", "dml": "GPU (DirectML)"}
+
+
+def ort_providers() -> list:
     try:
         import onnxruntime as ort
-        prov = ort.get_available_providers()
+        return ort.get_available_providers()
     except Exception:
-        return None
+        return []
+
+
+def has_openvino() -> bool:
+    import importlib.util
+    return importlib.util.find_spec("openvino") is not None
+
+
+def available_devices() -> list:
+    """Pajisjet qe paketat e instaluara i mbeshtesin (pa garanci qe driver-i punon)."""
+    prov = ort_providers()
+    devs = []
     if "CUDAExecutionProvider" in prov:
-        return "cuda"
+        devs.append("cuda")
     if "DmlExecutionProvider" in prov:
-        return "dml"
-    return None
+        devs.append("dml")
+    if has_openvino():
+        devs.append("openvino")
+    if "CPUExecutionProvider" in prov:
+        devs.append("cpu")
+    return devs
 
 
 DET_SIDE = int(os.environ.get("PDF_RENAME_DET_SIDE", 1600))
 
 
-def make_engine(device: str, threads: int):
+def make_engine(device: str, threads: int = 1, model: str = "small"):
+    """device: cpu | openvino | cuda | dml;  model: small | tiny (PP-OCRv6)."""
     from rapidocr import RapidOCR
+    from rapidocr.utils.typings import EngineType, ModelType
     params = {
         "Global.log_level": "critical",
         "EngineConfig.onnxruntime.intra_op_num_threads": threads,
@@ -149,33 +171,75 @@ def make_engine(device: str, threads: int):
         # 736 px ne anen e shkurter -> 3x me ngadale. "max" e kufizon vetem lart.
         "Det.limit_type": "max",
         "Det.limit_side_len": DET_SIDE,
+        "Det.model_type": ModelType(model),
+        "Rec.model_type": ModelType(model),
     }
-    if device == "cuda":
+    if device == "openvino":
+        for k in ("Det", "Cls", "Rec"):
+            params[f"{k}.engine_type"] = EngineType.OPENVINO
+        params["EngineConfig.openvino.inference_num_threads"] = threads
+    elif device == "cuda":
         params["EngineConfig.onnxruntime.use_cuda"] = True
-    elif device == "dml":
-        params["EngineConfig.onnxruntime.use_dml"] = True
-    if device == "cuda":
+        # Crop-et kane madhesi te ndryshme: "EXHAUSTIVE" (default) do te riprovonte
+        # te gjithe algoritmet cuDNN per cdo madhesi te re -> shume ngadale.
+        params["EngineConfig.onnxruntime.cuda_ep_cfg.cudnn_conv_algo_search"] = "HEURISTIC"
         try:  # onnxruntime-gpu>=1.21: ngarko CUDA/cuDNN te instaluara me pip
             import onnxruntime as ort
             if hasattr(ort, "preload_dlls"):
                 ort.preload_dlls()
         except Exception:
             pass
+    elif device == "dml":
+        params["EngineConfig.onnxruntime.use_dml"] = True
     logging.getLogger("RapidOCR").setLevel(logging.CRITICAL)
     return RapidOCR(params=params)
 
 
 def active_provider(engine) -> str:
-    """Ku po punon realisht OCR-ja (CUDA/DML/CPU). Nese mungon CUDA/cuDNN,
-    onnxruntime kalon ne heshtje te CPU -> kjo e zbulon."""
+    """Ku po punon realisht OCR-ja. Nese mungon CUDA/cuDNN ose driver-i,
+    onnxruntime kalon ne heshtje te CPU -> kjo e zbulon. Kthen cuda/dml/openvino/cpu."""
     img = np.full((64, 256, 3), 255, np.uint8)
     cv2.putText(img, "NR. 1-2/0001", (5, 45), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 0), 2)
     try:
         engine(img)  # ngroh modelet (krijohen me vonese)
-        provs = engine.text_det.session.session.get_providers()
-        return provs[0].replace("ExecutionProvider", "")
+        sess = engine.text_det.session
+        if "openvino" in type(sess).__module__.lower():
+            return "openvino"
+        p = sess.session.get_providers()[0]
+        return {"CUDAExecutionProvider": "cuda", "DmlExecutionProvider": "dml"}.get(p, "cpu")
     except Exception:
         return "?"
+
+
+def resolve_device(requested: str, model: str = "small", quiet: bool = False) -> str:
+    """Zgjedh pajisjen reale. auto: CUDA > DirectML > OpenVINO > CPU.
+    Per GPU e verifikon qe OCR-ja punon vertet aty (perndryshe kalon te CPU)."""
+    avail = available_devices()
+    say = (lambda *a: None) if quiet else print
+    if requested == "auto":
+        order = ["cuda", "dml", "openvino", "cpu"]
+    elif requested == "gpu":
+        order = ["cuda", "dml"]
+    else:
+        order = [requested]
+    for dev in order:
+        if dev not in avail:
+            continue
+        if dev in ("cuda", "dml"):
+            real = active_provider(make_engine(dev, 1, model))
+            if real != dev:
+                say(f"KUJDES: {DEVICE_LABEL[dev]} eshte i instaluar, por OCR punoi ne {real.upper()} "
+                    "(driver/CUDA/cuDNN?). Provo: python pdf_rename.py --check")
+                continue
+        return dev
+    fallback = "openvino" if "openvino" in avail else "cpu"
+    if requested not in ("auto", fallback):
+        hint = {"cuda": "pip install \"onnxruntime-gpu[cuda,cudnn]\" (pasi te hiqet 'onnxruntime')",
+                "dml": "pip install onnxruntime-directml (pasi te hiqet 'onnxruntime')",
+                "gpu": "shiko README, seksioni GPU",
+                "openvino": "pip install openvino"}.get(requested, "")
+        say(f"KUJDES: '{requested}' nuk eshte i disponueshem. {hint}. Po vazhdoj me {DEVICE_LABEL[fallback]}.")
+    return fallback
 
 
 def run_ocr(engine, img):
@@ -232,6 +296,7 @@ class Extractor:
     roi_margin: float = 0.06
     min_score: float = 0.80
     verify: bool = True
+    full_page: bool = False  # vetem per krahasim: OCR gjithmone ne gjithe faqen
     _hits: dict = field(default_factory=dict)
 
     def _try(self, img, rect, _retry: bool = True):
@@ -304,13 +369,14 @@ class Extractor:
                 return r
 
             m = self.roi_margin
-            regions = [("roi", (x0 - m, y0 - m, x1 + m, y1 + m))
-                       for x0, y0, x1, y1 in self.rois]
+            regions = [] if self.full_page else [("roi", (x0 - m, y0 - m, x1 + m, y1 + m))
+                                                 for x0, y0, x1, y1 in self.rois]
             # Shiritat anesore: provo fillimisht ate qe ka funksionuar me shpesh.
-            regions += sorted([
-                ("top", (0, 0, 1, 0.40)), ("right", (0.60, 0, 1, 1)),
-                ("left", (0, 0, 0.40, 1)), ("bottom", (0, 0.60, 1, 1)),
-            ], key=lambda kv: -self._hits.get(kv[0], 0))
+            if not self.full_page:
+                regions += sorted([
+                    ("top", (0, 0, 1, 0.40)), ("right", (0.60, 0, 1, 1)),
+                    ("left", (0, 0, 0.40, 1)), ("bottom", (0, 0.60, 1, 1)),
+                ], key=lambda kv: -self._hits.get(kv[0], 0))
             regions.append(("page", (0, 0, 1, 1)))
 
             found = None
@@ -341,14 +407,11 @@ class Extractor:
 _EX: Extractor | None = None
 
 
-def _init_worker(device, threads, verify, min_score):
+def _init_worker(device, model, threads, verify, min_score, full_page):
     global _EX
-    try:
-        import cv2 as _cv
-        _cv.setNumThreads(1)
-    except Exception:
-        pass
-    _EX = Extractor(make_engine(device, threads), verify=verify, min_score=min_score)
+    cv2.setNumThreads(1)
+    _EX = Extractor(make_engine(device, threads, model), verify=verify,
+                    min_score=min_score, full_page=full_page)
 
 
 def _work(path: str) -> Result:
@@ -393,85 +456,27 @@ def place(src: Path, dst_dir: Path, name: str, move: bool, dry: bool) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Main
+# Perpunimi
 # --------------------------------------------------------------------------- #
-def main(argv=None):
-    ap = argparse.ArgumentParser(description="Riemerto faturat PDF sipas numrit 'NR. x-y/zzzzzzz'.")
-    ap.add_argument("input", type=Path, help="Dosja me PDF (ose nje PDF e vetme)")
-    ap.add_argument("-o", "--output", type=Path, help="Dosja e daljes (default: INPUT/renamed)")
-    ap.add_argument("--device", choices=["auto", "cpu", "gpu"], default="auto")
-    ap.add_argument("--workers", type=int, default=0, help="Procese paralele ne CPU (default: auto)")
-    ap.add_argument("--move", action="store_true", help="Leviz/riemerto ne vend te kopjimit")
-    ap.add_argument("--recursive", "-r", action="store_true", help="Kerko edhe ne nendosje")
-    ap.add_argument("--sep", default="_", help="Zevendesuesi i '/' ne emer (default '_')")
-    ap.add_argument("--prefix", default="NR. ", help="Parashtesa e emrit (default 'NR. ')")
-    ap.add_argument("--min-score", type=float, default=0.80, help="Besueshmeria minimale e OCR")
-    ap.add_argument("--no-verify", action="store_true", help="Pa leximin e dyte verifikues (pak me shpejt)")
-    ap.add_argument("--dry-run", action="store_true", help="Vetem shfaq, mos krijo skedare")
-    args = ap.parse_args(argv)
-
-    src = args.input
-    if src.is_file():
-        files, base = [src], src.parent
-    else:
-        pat = "**/*" if args.recursive else "*"
-        files = sorted(p for p in src.glob(pat) if p.suffix.lower() == ".pdf" and p.is_file())
-        base = src
-    # --move pa -o: riemerto ne vend. Perndryshe: kopjo te INPUT/renamed.
-    out = args.output or (base if args.move else base / "renamed")
-    if out.resolve() != base.resolve():  # mos e riperpuno dosjen e daljes
-        files = [f for f in files if out.resolve() not in f.resolve().parents]
-    files = [f for f in files if "_REVIEW" not in f.parts]
-    if not files:
-        print("S'ka PDF per te perpunuar.")
-        return 1
-    review = out / "_REVIEW"
-
-    # Zgjedhja e pajisjes
-    device = "cpu"
-    if args.device in ("auto", "gpu"):
-        gpu = detect_gpu_backend()
-        if gpu:
-            device = gpu
-        elif args.device == "gpu":
-            print("KUJDES: s'u gjet GPU per onnxruntime (instalo 'onnxruntime-gpu' per NVIDIA "
-                  "ose 'onnxruntime-directml' ne Windows). Po vazhdoj me CPU.")
+def plan_workers(device: str, n_files: int, workers: int = 0):
+    """(procese, thread per proces)."""
     ncpu = os.cpu_count() or 1
+    if device == "openvino":
+        # OpenVINO: me mire pak procese me shume thread (cdo proces kompilon modelin).
+        w = max(1, min(n_files, workers or ncpu // 8))
+        return w, max(1, ncpu // w)
     if device == "cpu":
-        # OCR ne crop te vegjel nuk shfrytezon mire shume thread -> me mire shume procese.
-        workers = args.workers or max(1, min(len(files), ncpu))
-        threads = max(1, ncpu // workers)
-    else:
-        workers, threads = 1, 2  # GPU: nje proces, GPU-ja ben punen e rende
-    if device != "cpu":
-        real = active_provider(make_engine(device, threads))
-        if real.upper() not in ("CUDA", "DML"):
-            print(f"KUJDES: GPU ({device.upper()}) u gjet, por OCR po punon ne {real}. "
-                  "Kontrollo versionin e CUDA/cuDNN (shiko README). Po vazhdoj me CPU.")
-            device = "cpu"
-            workers = args.workers or max(1, min(len(files), ncpu))
-            threads = max(1, ncpu // workers)
-    print(f"{len(files)} PDF | pajisja: {device.upper()} | procese: {workers} x {threads} thread")
+        # onnxruntime: OCR ne crop te vegjel s'shfrytezon mire thread-et -> shume procese.
+        w = workers or max(1, min(n_files, ncpu))
+        return w, max(1, ncpu // w)
+    # GPU: 2 procese -> nderkohe qe njeri pret GPU-ne, tjetri hap PDF-ne / pergatit crop-in.
+    return max(1, min(n_files, workers or 2)), 2
 
-    t0 = time.perf_counter()
-    rows = []
-    initargs = (device, threads, not args.no_verify, args.min_score)
 
-    def handle(res: Result):
-        p = Path(res.src)
-        if res.number and res.verified:
-            name = to_filename(res.number, args.prefix, args.sep)
-            new = place(p, out, name, args.move, args.dry_run)
-            status = "OK"
-        else:
-            new = place(p, review, p.name, False, args.dry_run)  # origjinali mbetet
-            status = "REVIEW"
-        tag = f"NR. {res.number}" if res.number else res.error
-        print(f"[{status:6}] {p.name:40} -> {new:30} {tag}  "
-              f"({res.method or '-'}, {res.score:.3f}, {res.seconds:.2f}s)")
-        rows.append([p.name, res.number or "", new, status, res.method, f"{res.score:.4f}",
-                     res.verified, f"{res.seconds:.3f}", res.error])
-
+def run_files(files, device="cpu", model="small", workers=1, threads=1,
+              verify=True, min_score=0.80, full_page=False):
+    """Gjeneron Result per cdo skedar (ne te njejtin rend)."""
+    initargs = (device, model, threads, verify, min_score, full_page)
     if workers == 1:
         _init_worker(*initargs)
         # Parangarko (lexim + dekodim JPEG) ne thread, qe OCR-ja te mos prese diskun.
@@ -490,13 +495,118 @@ def main(argv=None):
                 try:
                     page = fut.result()
                 except Exception as e:  # noqa: BLE001
-                    handle(Result(src=str(f), error=f"{type(e).__name__}: {e}"))
+                    yield Result(src=str(f), error=f"{type(e).__name__}: {e}")
                     continue
-                handle(_EX.extract(f, page))
+                yield _EX.extract(f, page)
     else:
         with ProcessPoolExecutor(workers, initializer=_init_worker, initargs=initargs) as ex:
-            for res in ex.map(_work, map(str, files), chunksize=1):
-                handle(res)
+            yield from ex.map(_work, map(str, files), chunksize=1)
+
+
+def list_pdfs(src: Path, recursive: bool = False):
+    if src.is_file():
+        return [src], src.parent
+    pat = "**/*" if recursive else "*"
+    return sorted(p for p in src.glob(pat) if p.suffix.lower() == ".pdf" and p.is_file()), src
+
+
+def check():
+    """Diagnostike: cfare pajisjesh sheh skripti dhe a punojne vertet."""
+    import platform
+    print(f"Python {platform.python_version()} | {platform.system()} {platform.release()} | "
+          f"CPU: {os.cpu_count()} berthama")
+    try:
+        import onnxruntime as ort
+        print(f"onnxruntime {ort.__version__} ({ort.get_device()}): {ort.get_available_providers()}")
+    except Exception as e:
+        print(f"onnxruntime: MUNGON ({e})")
+    try:
+        import openvino as ov
+        print(f"openvino {ov.__version__}: {ov.Core().available_devices}")
+    except Exception:
+        print("openvino: nuk eshte instaluar (opsionale: pip install openvino)")
+    print()
+    img = np.full((120, 900, 3), 255, np.uint8)
+    cv2.putText(img, "Fatura   NR. 1-2/0274807", (10, 80), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 0), 4)
+    for dev in available_devices():
+        try:
+            eng = make_engine(dev, 2)
+            real = active_provider(eng)
+            t = time.perf_counter()
+            for _ in range(5):
+                texts, _, _ = run_ocr(eng, img)
+            dt = (time.perf_counter() - t) / 5
+            hit = find_number(texts)
+            ok = "OK " if real == dev and hit and hit[0] == "1-2/0274807" else "GABIM"
+            print(f"[{ok}] {DEVICE_LABEL[dev]:22} -> punon ne: {real.upper():8} "
+                  f"lexoi: {hit[0] if hit else texts!r:14}  {dt * 1000:.0f} ms/crop")
+        except Exception as e:  # noqa: BLE001
+            print(f"[GABIM] {DEVICE_LABEL[dev]:22} -> {type(e).__name__}: {e}")
+    print(f"\n--device auto do te zgjedhe: {DEVICE_LABEL[resolve_device('auto')]}")
+
+
+# --------------------------------------------------------------------------- #
+# Main
+# --------------------------------------------------------------------------- #
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Riemerto faturat PDF sipas numrit 'NR. x-y/zzzzzzz'.")
+    ap.add_argument("input", type=Path, nargs="?", help="Dosja me PDF (ose nje PDF e vetme)")
+    ap.add_argument("-o", "--output", type=Path, help="Dosja e daljes (default: INPUT/renamed)")
+    ap.add_argument("--device", choices=["auto", "cpu", "openvino", "gpu", "cuda", "dml"], default="auto",
+                    help="auto (default): CUDA > DirectML > OpenVINO > CPU. gpu: CUDA ose DirectML.")
+    ap.add_argument("--model", choices=["small", "tiny"], default="small",
+                    help="PP-OCRv6 small (default, me i sigurt) ose tiny (me i shpejte)")
+    ap.add_argument("--workers", type=int, default=0, help="Procese paralele (default: auto)")
+    ap.add_argument("--move", action="store_true", help="Leviz/riemerto ne vend te kopjimit")
+    ap.add_argument("--recursive", "-r", action="store_true", help="Kerko edhe ne nendosje")
+    ap.add_argument("--sep", default="_", help="Zevendesuesi i '/' ne emer (default '_')")
+    ap.add_argument("--prefix", default="NR. ", help="Parashtesa e emrit (default 'NR. ')")
+    ap.add_argument("--min-score", type=float, default=0.80, help="Besueshmeria minimale e OCR")
+    ap.add_argument("--no-verify", action="store_true", help="Pa leximin e dyte verifikues (pak me shpejt)")
+    ap.add_argument("--full-page", action="store_true", help="OCR gjithmone ne gjithe faqen (me ngadale; per teste)")
+    ap.add_argument("--dry-run", action="store_true", help="Vetem shfaq, mos krijo skedare")
+    ap.add_argument("--check", action="store_true", help="Trego pajisjet (CPU/GPU) dhe a punojne")
+    args = ap.parse_args(argv)
+
+    if args.check:
+        check()
+        return 0
+    if args.input is None:
+        ap.error("jep dosjen me PDF (ose --check)")
+
+    files, base = list_pdfs(args.input, args.recursive)
+    # --move pa -o: riemerto ne vend. Perndryshe: kopjo te INPUT/renamed.
+    out = args.output or (base if args.move else base / "renamed")
+    if out.resolve() != base.resolve():  # mos e riperpuno dosjen e daljes
+        files = [f for f in files if out.resolve() not in f.resolve().parents]
+    files = [f for f in files if "_REVIEW" not in f.parts]
+    if not files:
+        print("S'ka PDF per te perpunuar.")
+        return 1
+    review = out / "_REVIEW"
+
+    device = resolve_device(args.device, args.model)
+    workers, threads = plan_workers(device, len(files), args.workers)
+    print(f"{len(files)} PDF | pajisja: {DEVICE_LABEL[device]} | modeli: PP-OCRv6 {args.model} | "
+          f"procese: {workers} x {threads} thread")
+
+    t0 = time.perf_counter()
+    rows = []
+    for res in run_files(files, device, args.model, workers, threads,
+                         not args.no_verify, args.min_score, args.full_page):
+        p = Path(res.src)
+        if res.number and res.verified:
+            name = to_filename(res.number, args.prefix, args.sep)
+            new = place(p, out, name, args.move, args.dry_run)
+            status = "OK"
+        else:
+            new = place(p, review, p.name, False, args.dry_run)  # origjinali mbetet
+            status = "REVIEW"
+        tag = f"NR. {res.number}" if res.number else res.error
+        print(f"[{status:6}] {p.name:40} -> {new:30} {tag}  "
+              f"({res.method or '-'}, {res.score:.3f}, {res.seconds:.2f}s)")
+        rows.append([p.name, res.number or "", new, status, res.method, f"{res.score:.4f}",
+                     res.verified, f"{res.seconds:.3f}", res.error])
 
     dt = time.perf_counter() - t0
     ok = sum(r[3] == "OK" for r in rows)
