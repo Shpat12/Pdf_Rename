@@ -29,8 +29,8 @@ def test_split_boxes():
 
 
 def test_filename():
-    assert P.to_filename("1-2/0274807", "NR. ", "_") == "NR. 1-2_0274807.pdf"
-    assert P.to_filename("1-2/0274807", "NR. ", "-") == "NR. 1-2-0274807.pdf"
+    assert P.to_filename("1-2/0274807") == "0274807.pdf"
+    assert P.to_filename("4-2/027487") == "027487.pdf"
 
 
 if __name__ == "__main__":

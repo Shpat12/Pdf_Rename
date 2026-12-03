@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 pdf_rename.py - Lexon numrin e fatures (p.sh. "NR. 1-2/0274807") nga PDF-te e
-skanuara dhe krijon nje kopje te PDF-se me ate emer.
+skanuara dhe krijon nje kopje te PDF-se me emrin e pjeses se fundit te numrit:
+"NR. 1-2/0274807" -> "0274807.pdf".
 
 Si punon (nga me e shpejta te me e ngadalta, ndalet sapo gjen numrin):
   1. Nese PDF-ja ka shtrese teksti -> regex direkt (pa OCR, ~1 ms).
@@ -118,11 +119,9 @@ def _line_h(box: np.ndarray) -> float:
     return max(1.0, min(e1, e2))
 
 
-def to_filename(number: str, prefix: str, sep: str) -> str:
-    # "/" nuk lejohet ne emra skedaresh (as ne Windows, as ne Linux/Mac).
-    name = f"{prefix}{number}".replace("/", sep)
-    name = re.sub(r'[<>:"\\|?*\x00-\x1f]', "_", name).strip(" .")
-    return name + ".pdf"
+def to_filename(number: str) -> str:
+    """Emri i kopjes: vetem pjesa pas "/" (pas "NR. 1-2/"): "1-2/0274807" -> "0274807.pdf"."""
+    return number.rsplit("/", 1)[-1] + ".pdf"
 
 
 # --------------------------------------------------------------------------- #
@@ -520,7 +519,7 @@ def _is_output(f: Path, base: Path, out: Path) -> bool:
 
 
 def process_folder(input_path, output=None, recursive=False, verify=True, min_score=0.80,
-                   dry_run=False, sep="_", prefix="NR. ",
+                   dry_run=False,
                    on_start=None, on_result=None, should_stop=None,
                    zones_file: Path | None = ZONES_FILE) -> Summary:
     """Perpunon nje dosje (ose nje PDF). Perdoret nga rreshti i komandes dhe nga programi.
@@ -556,15 +555,20 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
             error, dup = res.error, False
             if res.number and res.verified:
                 # Numer i perseritur -> per kontroll (zakonisht fature e dyfishte ose gabim).
-                name = to_filename(res.number, prefix, sep)
-                first = seen.get(res.number)
+                name = to_filename(res.number)
+                # Krahasohet emri (pjesa e fundit e numrit): dy fatura me te njejtin emer
+                # s'mund te kene te njejten kopje.
+                first = seen.get(name)
                 if first is not None:
-                    error, dup = f"numër i përsëritur: e njëjtë me {first}", True
+                    f_file, f_num = first
+                    error = (f"numër i përsëritur: e njëjtë me {f_file}" if f_num == res.number else
+                             f"emri {name} është marrë nga {f_file} (NR. {f_num})")
+                    dup = True
                 elif (out / name).exists() and _sha1(out / name) != _sha1(p):
                     # Kopje nga nje pune e meparshme, por nga nje fature tjeter.
                     error, dup = f"numri ekziston tashmë te kopjet: {name}", True
                 else:
-                    seen[res.number] = str(p.relative_to(base)) if base in p.parents else p.name
+                    seen[name] = (str(p.relative_to(base)) if base in p.parents else p.name, res.number)
             if res.number and res.verified and not dup:
                 new = place(p, out, name, dry_run)
                 status = "OK"
@@ -609,8 +613,6 @@ def main(argv=None):
     ap.add_argument("input", type=Path, help="Dosja me PDF (ose nje PDF e vetme)")
     ap.add_argument("-o", "--output", type=Path, help="Dosja e kopjeve (default: INPUT/renamed)")
     ap.add_argument("--recursive", "-r", action="store_true", help="Kerko edhe ne nendosje")
-    ap.add_argument("--sep", default="_", help="Zevendesuesi i '/' ne emer (default '_')")
-    ap.add_argument("--prefix", default="NR. ", help="Parashtesa e emrit (default 'NR. ')")
     ap.add_argument("--min-score", type=float, default=0.80, help="Besueshmeria minimale e OCR")
     ap.add_argument("--no-verify", action="store_true", help="Pa leximin e dyte verifikues (pak me shpejt)")
     ap.add_argument("--dry-run", action="store_true", help="Vetem shfaq, mos krijo kopje")
@@ -628,7 +630,7 @@ def main(argv=None):
 
     try:
         s = process_folder(args.input, args.output, args.recursive, not args.no_verify,
-                           args.min_score, args.dry_run, args.sep, args.prefix, on_start, on_result)
+                           args.min_score, args.dry_run, on_start, on_result)
     except ValueError as e:
         print(f"GABIM: {e}")
         return 1

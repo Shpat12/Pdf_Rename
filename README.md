@@ -4,7 +4,7 @@ Programi lexon numrin e faturës (p.sh. `NR. 1-2/0274807`) nga PDF-të e skanuar
 **kopje** të secilës me atë emër. Origjinalet nuk preken kurrë.
 
 ```
-C:\Faturat\0274807.pdf  ->  C:\Faturat\renamed\NR. 1-2_0274807.pdf
+C:\Faturat\skanim_015.pdf  (NR. 1-2/0274807)  ->  C:\Faturat\renamed\0274807.pdf
 ```
 
 Punon vetëm në CPU (OpenVINO + PP-OCRv6 small), pa internet.
@@ -30,7 +30,7 @@ nëse do të fshihet edhe dosja e projektit (kodi mbetet në GitHub). Të duhet 
 
 | | |
 |---|---|
-| `NR. 1-2_0274807.pdf` | fatura e lexuar dhe e verifikuar |
+| `0274807.pdf` | fatura e lexuar dhe e verifikuar: emri është pjesa e numrit pas `NR. 1-2/` |
 | `0274807_Per_Kontroll.pdf` | fatura që s'u lexua me siguri: emri i vjetër + `_Per_Kontroll`, për kontroll me sy |
 | `raporti.csv` | për çdo faturë: numri, emri i ri, statusi, arsyeja (kolona `arsyeja`) |
 

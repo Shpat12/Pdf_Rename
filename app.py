@@ -3,7 +3,7 @@
 app.py - PDF Rename: programi me dritare (dizajn modern, CustomTkinter).
 
 Zgjidh dosjen me fatura -> "Fillo". Per cdo fature krijohet nje KOPJE me emrin
-e numrit (p.sh. "NR. 1-2_0274807.pdf"). Origjinalet nuk preken kurre.
+e numrit (p.sh. "NR. 1-2/0274807" -> "0274807.pdf"). Origjinalet nuk preken kurre.
 Faturat qe s'lexohen me siguri kopjohen me emrin e vjeter + "_Per_Kontroll".
 
     python app.py            (ose PdfRename.exe pas build_exe.bat)
@@ -137,7 +137,7 @@ class App(ctk.CTk):
         head.grid(row=0, column=0, sticky="ew", padx=24, pady=(20, 8))
         head.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(head, text="PDF Rename", font=f_title).grid(row=0, column=0, sticky="w")
-        ctk.CTkLabel(head, text="Lexon numrin e faturës dhe krijon kopje me emrin Nr. Number.pdf",
+        ctk.CTkLabel(head, text="Lexon numrin e faturës dhe krijon kopje me emrin Number.pdf  (p.sh. NR. 1-2/0274807 -> 0274807.pdf)",
                      text_color=MUTED).grid(row=1, column=0, sticky="w")
         self.theme_sw = ctk.CTkSwitch(head, text="Tema e errët", command=self._toggle_theme)
         if ctk.get_appearance_mode() == "Dark":
@@ -318,7 +318,7 @@ class App(ctk.CTk):
         if r.new_name != "(ekziston)":
             return r.new_name
         import pdf_rename as P
-        return P.to_filename(r.number, "NR. ", "_") if r.status == "OK" else P.review_name(Path(r.file))
+        return P.to_filename(r.number) if r.status == "OK" else P.review_name(Path(r.file))
 
     def _start(self):
         src = Path(self.in_var.get().strip())
