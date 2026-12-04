@@ -67,12 +67,18 @@ def init(threads, samples):
             KEYS.append(key)
 
 
-def read_pdf(data: bytes):
+def read_pdf(data: bytes, key=None):
+    """Lexon nje PDF testi. Menyra "programi" (STRES_MENYRA=programi): si ne program pas fatures se
+    pare, d.m.th. vendi i numrit dihet (zona e fatures se paster); kerkimi ne gjithe faqen behet vetem
+    kur numri s'gjendet aty. Ndryshe: si fatura e pare, pa histori (rruga e plote)."""
     fd, path = tempfile.mkstemp(suffix=".pdf")
     os.close(fd)
     Path(path).write_bytes(data)
+    rois = []
+    if os.environ.get("STRES_MENYRA") == "programi" and key in BOX:
+        rois = [BOX[key.split("|")[0]]]
     try:
-        return P.Extractor(_EX_ENGINE, second_opinion=lambda: _SECOND).extract(Path(path))
+        return P.Extractor(_EX_ENGINE, rois=rois, second_opinion=lambda: _SECOND).extract(Path(path))
     finally:
         os.remove(path)
 

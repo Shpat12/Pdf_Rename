@@ -299,7 +299,7 @@ def job(a):
     if kind == "demtime":
         _, cat, li, key, seed = a
         im, _, q = C.make(cat, li, key, seed)
-        r = C.read_pdf(C.pdf_from_img(im, q=q))
+        r = C.read_pdf(C.pdf_from_img(im, q=q), key)
         st, raw, why = judge(r, C.TRUTH[key])
         return dict(pjesa=kind, grupi=cat, skenari=f"{key} niveli {li + 1} v{seed}", pritja="S",
                     rezultati=st, leximi=raw, lexuar=r.number or "", arsyeja=why, sek=round(r.seconds, 2))
@@ -310,7 +310,7 @@ def job(a):
             im, q = C._ORIG[key], 85
         else:
             im, _, q = C.make(cat, li, key, 0)
-        r = C.read_pdf(C.pdf_from_img(im, q=q))
+        r = C.read_pdf(C.pdf_from_img(im, q=q), key)
         st, raw, why = judge(r, num)
         # Numrat me format tjeter (4-2/, 6 shifra...) ne nje instalim te ri shkojne per kontroll heren e pare.
         exp = "OK" if cat is None and std_format(num) else "S"
@@ -321,7 +321,8 @@ def job(a):
     if _SCEN is None:
         _SCEN = scenarios()
     grp, name, truth, exp, reason, fn = _SCEN[a[1]]
-    r = C.read_pdf(fn())
+    key = next((k for k in C.KEYS if name.startswith(k + " ")), None)
+    r = C.read_pdf(fn(), key)
     st, raw, why = judge(r, truth)
     return dict(pjesa=kind, grupi=grp, skenari=name, pritja=exp, rezultati=st, leximi=raw,
                 lexuar=r.number or "", arsyeja=why, sek=round(r.seconds, 2), _reason=reason)
@@ -348,7 +349,13 @@ def main():
     ap.add_argument("--mini", action="store_true", help="vetem 3 raste per cdo lloj problemi (~5 min)")
     ap.add_argument("--dalja", type=Path, default=Path("stres_rezultatet"))
     ap.add_argument("--procese", type=int, default=2)
+    ap.add_argument("--si-programi", action="store_true",
+                    help="vendi i numrit dihet (si ne program pas fatures se pare)")
     a = ap.parse_args()
+    if a.si_programi:
+        os.environ["STRES_MENYRA"] = "programi"  # procesat "spawn" e trashegojne
+    print("Menyra:", "si ne program (vendi i numrit dihet)" if a.si_programi else
+          "rruga e plote (si fatura e pare, pa histori)")
     parts = a.pjeset.split(",")
 
     print("Faturat e testit:")
