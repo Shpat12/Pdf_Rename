@@ -277,15 +277,32 @@ _SCEN = None
 
 
 # =============================================================== punet
+def judge(r, truth):
+    """(rezultati si ne program, rezultati i leximit vetem, arsyeja).
+    Programi kontrollon edhe formatin (seria + numri i shifrave) kundrejt faturave te tjera; ketu si ne
+    nje instalim te ri pa histori: formati fillestar i programit."""
+    raw = C.status(r, truth)
+    if r.number and r.verified and P.DEFAULT_SERIES:
+        n = len(P.to_filename(r.number)) - len(".pdf")
+        pre = r.number.rsplit("/", 1)[0]
+        if n != P.DEFAULT_DIGITS or pre != P.DEFAULT_SERIES:
+            return "KONTROLL", raw, f"formati {pre}/ me {n} shifra ndryshon nga i zakonshmi"
+    return raw, raw, r.error
+
+
+def std_format(num):
+    return len(P.to_filename(num)) - 4 == P.DEFAULT_DIGITS and num.rsplit("/", 1)[0] == P.DEFAULT_SERIES
+
+
 def job(a):
     kind = a[0]
     if kind == "demtime":
         _, cat, li, key, seed = a
         im, _, q = C.make(cat, li, key, seed)
         r = C.read_pdf(C.pdf_from_img(im, q=q))
+        st, raw, why = judge(r, C.TRUTH[key])
         return dict(pjesa=kind, grupi=cat, skenari=f"{key} niveli {li + 1} v{seed}", pritja="S",
-                    rezultati=C.status(r, C.TRUTH[key]), lexuar=r.number or "", arsyeja=r.error,
-                    sek=round(r.seconds, 2))
+                    rezultati=st, leximi=raw, lexuar=r.number or "", arsyeja=why, sek=round(r.seconds, 2))
     if kind == "sintetike":
         _, num, base, cat, li = a
         key = synth_key(num, base)
@@ -294,16 +311,20 @@ def job(a):
         else:
             im, _, q = C.make(cat, li, key, 0)
         r = C.read_pdf(C.pdf_from_img(im, q=q))
+        st, raw, why = judge(r, num)
+        # Numrat me format tjeter (4-2/, 6 shifra...) ne nje instalim te ri shkojne per kontroll heren e pare.
+        exp = "OK" if cat is None and std_format(num) else "S"
         return dict(pjesa=kind, grupi=cat or "I paster", skenari=f"{num} ({base}) niveli {li + 1}",
-                    pritja="OK" if cat is None else "S", rezultati=C.status(r, num), lexuar=r.number or "",
-                    arsyeja=r.error, sek=round(r.seconds, 2))
+                    pritja=exp, rezultati=st, leximi=raw, lexuar=r.number or "", arsyeja=why,
+                    sek=round(r.seconds, 2))
     global _SCEN
     if _SCEN is None:
         _SCEN = scenarios()
     grp, name, truth, exp, reason, fn = _SCEN[a[1]]
     r = C.read_pdf(fn())
-    return dict(pjesa=kind, grupi=grp, skenari=name, pritja=exp, rezultati=C.status(r, truth),
-                lexuar=r.number or "", arsyeja=r.error, sek=round(r.seconds, 2), _reason=reason)
+    st, raw, why = judge(r, truth)
+    return dict(pjesa=kind, grupi=grp, skenari=name, pritja=exp, rezultati=st, leximi=raw,
+                lexuar=r.number or "", arsyeja=why, sek=round(r.seconds, 2), _reason=reason)
 
 
 def verdict(r):
@@ -324,6 +345,7 @@ def main():
     ap.add_argument("dosja", type=Path)
     ap.add_argument("--pjeset", default="demtime,sintetike,skenare")
     ap.add_argument("--shpejt", action="store_true", help="1 variant per demtim, 10 numra sintetike")
+    ap.add_argument("--mini", action="store_true", help="vetem 3 raste per cdo lloj problemi (~5 min)")
     ap.add_argument("--dalja", type=Path, default=Path("stres_rezultatet"))
     ap.add_argument("--procese", type=int, default=2)
     a = ap.parse_args()
@@ -339,20 +361,35 @@ def main():
     jobs = []
     if "demtime" in parts:
         seeds = 1 if a.shpejt else 3
-        jobs += [("demtime", c, li, k, s) for c in C.CATS for li in range(6) for k in keys for s in range(seeds)]
+        if a.mini:  # niveli 2, 4 dhe 6 i cdo demtimi, secili ne nje fature tjeter
+            jobs += [("demtime", c, li, keys[j % len(keys)], 0) for c in C.CATS for j, li in enumerate((1, 3, 5))]
+        else:
+            jobs += [("demtime", c, li, k, s) for c in C.CATS for li in range(6) for k in keys for s in range(seeds)]
     if "sintetike" in parts:
         import synth as Y
-        nums = Y.NUMBERS[:10] if a.shpejt else Y.NUMBERS
-        for i, num in enumerate(nums):
-            for cat, li in SYNTH_CONDS:
-                for b in (keys if cat is None else [keys[i % len(keys)]]):
-                    jobs.append(("sintetike", num, b, cat, li))
+        if a.mini:  # 3 numra te ndryshem per cdo kusht
+            for ci, (cat, li) in enumerate(SYNTH_CONDS):
+                for j in range(3):
+                    num = Y.NUMBERS[(ci + 14 * j) % len(Y.NUMBERS)]
+                    jobs.append(("sintetike", num, keys[(ci + j) % len(keys)], cat, li))
+        else:
+            nums = Y.NUMBERS[:10] if a.shpejt else Y.NUMBERS
+            for i, num in enumerate(nums):
+                for cat, li in SYNTH_CONDS:
+                    for b in (keys if cat is None else [keys[i % len(keys)]]):
+                        jobs.append(("sintetike", num, b, cat, li))
     if "skenare" in parts:
         C.KEYS[:] = keys  # vetem per numerimin; skenaret ndertohen ne procese
         for k, n, b, _ in samples:
             C.TRUTH[k], C.BOX[k] = n, b
-        n_scen = len(scenarios())
-        jobs += [("skenare", i) for i in range(n_scen)]
+        scen = scenarios()
+        idx = list(range(len(scen)))
+        if a.mini:  # 3 raste per cdo grup, te shperndara
+            by = defaultdict(list)
+            for i, it in enumerate(scen):
+                by[it[0]].append(i)
+            idx = [g[int(j * len(g) / 3)] for g in by.values() for j in range(min(3, len(g)))]
+        jobs += [("skenare", i) for i in idx]
     print(f"{len(jobs)} lexime, {a.procese} procese...", flush=True)
 
     t0 = time.perf_counter()
@@ -372,7 +409,8 @@ def main():
                 print(f"  {i}/{len(jobs)}  {time.perf_counter() - t0:.0f}s", flush=True)
 
     a.dalja.mkdir(parents=True, exist_ok=True)
-    cols = ["pjesa", "grupi", "skenari", "pritja", "rezultati", "lexuar", "arsyeja", "sek", "vleresimi"]
+    cols = ["pjesa", "grupi", "skenari", "pritja", "rezultati", "leximi", "lexuar", "arsyeja", "sek",
+            "vleresimi"]
     with open(a.dalja / "rezultatet.csv", "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()
@@ -383,11 +421,16 @@ def main():
         c = g[(r["pjesa"], r["grupi"])]
         c[r["rezultati"]] += 1
         c["_d"] += r["vleresimi"] != "ok"
+        c["_s"] += r["sek"]
+        c["_n"] += 1
     for (p, gr), c in g.items():
         print(f"  {p:9} {gr:24} OK {c['OK']:4}  kontroll {c['KONTROLL']:4}  GABIM {c['GABIM']}"
-              + (f"   deshtuan: {c['_d']}" if c["_d"] else ""))
+              f"   {c['_s'] / c['_n']:.2f} s/fature" + (f"   deshtuan: {c['_d']}" if c["_d"] else ""))
     tot = Counter(r["rezultati"] for r in res)
     bad = sum(r["vleresimi"] != "ok" for r in res)
+    raw_bad = sum(r["leximi"] == "GABIM" for r in res)
+    print(f"(Leximi i nje fature vetem, pa kontrollin e formatit: GABIM {raw_bad}; "
+          f"kontrolli i formatit i kap: {raw_bad - tot['GABIM']})")
     print(f"GJITHSEJ: OK {tot['OK']}, kontroll {tot['KONTROLL']}, GABIM {tot['GABIM']}; "
           f"skenare qe s'u sollen si duhet: {bad}")
     sys.exit(1 if bad else 0)
