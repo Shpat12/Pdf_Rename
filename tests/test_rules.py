@@ -1,0 +1,105 @@
+"""Rregullat e process_folder (B) pa OCR: leximet zevendesohen me rezultate te sajuara.
+
+    python tests/test_rules.py
+"""
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pdf_rename as P  # noqa: E402
+
+
+def _job(numbers, zones=None, files=None):
+    """numbers: liste numrash (ose None = i palexueshem). Kthen {skedari: Row}."""
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp) / "in"
+        d.mkdir()
+        names = files or [f"f{i:03d}.pdf" for i in range(len(numbers))]
+        for i, n in enumerate(names):
+            (d / n).write_bytes(b"%PDF-1.4 fature " + str(i).encode())
+        by_file = dict(zip(names, numbers))
+
+        def fake(files, *a, **k):
+            for f in files:
+                num = by_file[Path(f).name]
+                yield P.Result(src=str(f), number=num, verified=bool(num), score=0.99, method="roi",
+                               box=(0.7, 0.3, 0.75, 0.5), error="" if num else "numri nuk u gjet")
+        real = P.run_files
+        P.run_files = fake
+        rows = {}
+        try:
+            zf = Path(tmp) / "zonat.json"
+            if zones:
+                P.save_zones([], {}, zf, zones)
+            P.process_folder(d, zones_file=zf, on_result=lambda r, i, n: rows.__setitem__(r.file, r))
+            return rows, P.load_zones(zf)[2], sorted(p.name for p in (d / "renamed").glob("*.pdf"))
+        finally:
+            P.run_files = real
+
+
+def test_digit_count_first_run():
+    nums = [f"1-2/02748{i:02d}" for i in range(10)] + ["1-2/027480"]  # i fundit: 6 shifra (i prere)
+    rows, ndig, _ = _job(nums)
+    bad = rows["f010.pdf"]
+    assert bad.status == "REVIEW" and "6 shifra, zakonisht 7" in bad.error, bad
+    assert all(r.status == "OK" for k, r in rows.items() if k != "f010.pdf")
+    assert ndig == 7
+
+
+def test_digit_count_remembered():
+    # Pune e re me vetem 1 fature, por pune e meparshme mesoi 7 shifra -> 6 shifra per kontroll.
+    rows, _, _ = _job(["1-2/027480"], zones=7)
+    assert rows["f000.pdf"].status == "REVIEW", rows
+
+
+def test_digit_count_series_change():
+    # Seria e re ka 8 shifra: pas disa faturave rregulli pershtatet (s'i con te gjitha per kontroll).
+    nums = [f"1-2/1{i:07d}" for i in range(20)]
+    rows, ndig, _ = _job(nums, zones=7)
+    ok = sum(r.status == "OK" for r in rows.values())
+    assert ok >= 16, ok
+    assert ndig == 8
+
+
+def test_digit_count_mixed():
+    # Dosje me dy seri (7 dhe 6 shifra, gati gjysme per gjysme): s'ka "zakonisht" -> asnje kontroll nga ky rregull.
+    nums = [f"1-2/02748{i:02d}" if i % 2 else f"4-2/0274{i:02d}" for i in range(20)]
+    rows, _, _ = _job(nums)
+    assert all("shifra" not in r.error for r in rows.values()), [r.error for r in rows.values()]
+
+
+def test_duplicates():
+    nums = ["1-2/0274807", "1-2/0274807", "4-2/0274807", "1-2/0274808"]
+    rows, _, out = _job(nums)
+    assert rows["f000.pdf"].status == "OK"
+    assert rows["f001.pdf"].duplicate and "përsëritur" in rows["f001.pdf"].error
+    assert rows["f002.pdf"].duplicate and "është marrë nga" in rows["f002.pdf"].error
+    assert rows["f003.pdf"].status == "OK"
+    assert out == ["0274807.pdf", "0274808.pdf", "f001_Per_Kontroll.pdf", "f002_Per_Kontroll.pdf"], out
+
+
+def test_unread_keeps_old_name():
+    rows, _, out = _job([None, "1-2/0274807"], files=["skan 12.pdf", "skan 13.pdf"])
+    assert rows["skan 12.pdf"].new_name == "skan 12_Per_Kontroll.pdf"
+    assert out == ["0274807.pdf", "skan 12_Per_Kontroll.pdf"]
+
+
+def test_second_model_missing():
+    # Pa modelin e dyte programi punon dhe s'provon ta shkarkoje.
+    real = P.second_model_path
+    P.second_model_path = lambda: None
+    try:
+        assert P.make_second_engine() is None
+    finally:
+        P.second_model_path = real
+    ex = P.Extractor(engine=None, second_opinion=lambda: None)
+    assert ex._second_read(None, (0, 0, 1, 1), "1-2/0274807") is None
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("OK", name)
+    print("TE GJITHA OK")

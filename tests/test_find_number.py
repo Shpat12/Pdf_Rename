@@ -50,6 +50,14 @@ def test_digit_confidence():
     assert P.digits_unclear(hit[3], [0.6] * len(hit[3])) < 0.75
 
 
+def test_other_numbers():
+    texts = ["Fature korrigjuese per faturen NR. 1-2/0274700", "NR. 1-2/0274807", "NR TVSH 811377177"]
+    assert P.other_numbers(texts) == {"1-2/0274700", "1-2/0274807"}
+    assert P.other_numbers(texts, skip={1}) == {"1-2/0274700"}
+    boxes = [[[0, 0], [100, 0], [100, 10], [0, 10]], [[500, 0], [600, 0], [600, 10], [500, 10]], [[0, 50], [90, 50], [90, 60], [0, 60]]]
+    assert P.other_numbers(texts, boxes=boxes, near=(450, -5, 650, 20)) == {"1-2/0274700"}
+
+
 def test_filename():
     assert P.to_filename("1-2/0274807") == "0274807.pdf"
     assert P.to_filename("4-2/027487") == "027487.pdf"
@@ -57,4 +65,4 @@ def test_filename():
 
 if __name__ == "__main__":
     test_regex(); test_split_boxes(); test_anchor_same_line_only(); test_digit_confidence()
-    test_filename(); print("OK")
+    test_other_numbers(); test_filename(); print("OK")

@@ -107,6 +107,28 @@ def digits_unclear(first, second) -> float:
     return min(first)
 
 
+def other_numbers(texts, skip=(), boxes=None, near=None) -> set:
+    """Numrat "NR. ..." te tjere ne tekstet (pa ato te indekseve `skip` dhe pa ato qe bien
+    brenda zones `near` = (x0, y0, x1, y1) ne piksel, d.m.th. i njejti numer i lexuar perseri)."""
+    found = set()
+    for j, t in enumerate(texts):
+        if j in skip:
+            continue
+        if near is not None and boxes is not None:
+            c = np.asarray(boxes[j], float).mean(0)
+            if near[0] <= c[0] <= near[2] and near[1] <= c[1] <= near[3]:
+                continue
+        for m in NUMBER_RE.finditer(t):
+            num = _clean(m)
+            if num:
+                found.add(num)
+    return found
+
+
+def _tail(number: str) -> str:
+    return number.rsplit("/", 1)[-1]
+
+
 def _anchor_before(anchor, box) -> bool:
     """A eshte "NR." ne te njejtin rresht, menjehere para/pas numrit? (cdo orientim i faqes)"""
     a, b = np.asarray(anchor, float), np.asarray(box, float)
@@ -307,7 +329,10 @@ class PdfOpenError(Exception):
 
 
 def load_page(path: Path, render_dpi: int = 200):
-    """Kthen (teksti_i_shtreses, imazhi_BGR). PdfOpenError nese PDF-ja s'hapet."""
+    """Kthen (teksti_i_shtreses, imazhi_BGR, e_skanuar). PdfOpenError nese PDF-ja s'hapet.
+
+    e_skanuar: faqja eshte kryesisht nje imazh (skaner). Teksti i nje faqeje te tille vjen nga
+    OCR-ja e skanerit dhe mund te kete gabime, prandaj numri i tij krahasohet me imazhin."""
     try:
         doc = pymupdf.open(path)
     except Exception as e:
@@ -321,6 +346,15 @@ def load_page(path: Path, render_dpi: int = 200):
     with doc:
         page = doc[0]
         text = page.get_text("text") or ""
+        area = max(1.0, page.rect.width * page.rect.height)
+        cover = 0.0
+        try:
+            for info in page.get_image_info():
+                b = pymupdf.Rect(info["bbox"]) & page.rect
+                cover += max(0.0, b.width) * max(0.0, b.height)
+        except Exception:  # noqa: BLE001
+            cover = area
+        scanned = cover >= 0.5 * area
         img = None
         imgs = page.get_images(full=True)
         if len(imgs) == 1:
@@ -336,7 +370,7 @@ def load_page(path: Path, render_dpi: int = 200):
             pix = page.get_pixmap(dpi=render_dpi, colorspace=pymupdf.csRGB)
             img = np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w, 3)
             img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
-    return text, img
+    return text, img, scanned
 
 
 # --------------------------------------------------------------------------- #
@@ -367,6 +401,7 @@ class Extractor:
     _edge: bool = False
     _vdig: list | None = None
     _second: object = False  # False = ende pa u krijuar
+    _others: set = field(default_factory=set)
 
     def _try(self, img, rect, _retry: bool = True):
         """OCR ne nje drejtkendesh te normalizuar te faqes."""
@@ -383,6 +418,7 @@ class Extractor:
             return None
         num, score, i, dconf = hit
         b = np.asarray(boxes[i], dtype=float)
+        self._others = other_numbers(texts, skip={i}) - {num}
         # Numri ngjitur me skajin e FAQES: skaneri mund ta kete prere ("1-2/0274" ne vend te
         # "1-2/0274807") dhe zgjerimi s'ndihmon -> s'pranohet.
         e = max(4.0, 0.3 * _line_h(b))
@@ -455,66 +491,105 @@ class Extractor:
         r = Result(src=str(path))
         try:
             try:
-                text, img = page if page is not None else load_page(path)
+                text, img, *rest = page if page is not None else load_page(path)
+                scanned = bool(rest and rest[0])
             except PdfOpenError as e:
                 r.error = str(e)
                 return r
             except Exception:  # noqa: BLE001
                 r.error = "PDF e dëmtuar: nuk hapet"
                 return r
-            hit = find_number(text.splitlines()) if text.strip() else None
-            if hit:
+            lines = text.splitlines() if text.strip() else []
+            text_nums = other_numbers(lines)
+            if len(text_nums) > 1:
+                r.number = sorted(text_nums)[0]
+                r.method = "text"
+                r.error = "disa numra të ndryshëm në faqe: " + ", ".join(_tail(n) for n in sorted(text_nums))
+                return r
+            hit = find_number(lines) if lines else None
+            if hit and not scanned:
+                # PDF dixhitale (jo skanim): teksti eshte vete fatura.
                 r.number, r.score, r.method, r.verified = hit[0], 1.0, "text", True
                 return r
-
-            m = self.roi_margin
-            regions = [("roi", (x0 - m, y0 - m, x1 + m, y1 + m)) for x0, y0, x1, y1 in self.rois]
-            # Shiritat anesore: provo fillimisht ate qe ka funksionuar me shpesh.
-            regions += sorted([
-                ("top", (0, 0, 1, 0.40)), ("right", (0.60, 0, 1, 1)),
-                ("left", (0, 0, 0.40, 1)), ("bottom", (0, 0.60, 1, 1)),
-            ], key=lambda kv: -self._hits.get(kv[0], 0))
-            regions.append(("page", (0, 0, 1, 1)))
-
-            found = None
-            self._edge = False
-            for name, rect in regions:
-                found = self._try(img, rect)
-                if found:
-                    r.method = name
-                    break
-            if not found:
-                r.error = ("numri prek skajin e faqes (mund të jetë i prerë)" if self._edge
-                           else "numri nuk u gjet")
-                return r
-
-            num, score, box, dconf = found
-            r.number, r.score, r.box = num, score, tuple(float(v) for v in box)
-            self._remember(box)
-            self._hits[r.method] = self._hits.get(r.method, 0) + 1
-            self._vdig = None
-            r.verified = self._verify(img, box, num) if self.verify else True
-            dconf = digits_unclear(dconf, self._vdig)
-            if not r.verified:
-                r.error = "leximi i dytë nuk përputhet"
-            if dconf < self.min_digit:
-                r.verified = False
-                r.error = f"një shifër e paqartë ({dconf:.2f})"
-            elif r.verified and dconf < SECOND_BELOW:
-                # Nje shifer jo plotesisht e qarte: pyet modelin e dyte (gabon ndryshe nga i pari).
-                second = self._second_read(img, box, num)
-                if second is not None and not second[0]:
+            self._read_image(img, r)
+            if hit:
+                # Skanim me tekst nga OCR-ja e skanerit: pranohet vetem kur imazhi thote te njejten gje.
+                t = hit[0]
+                if r.number == t:
+                    r.method = f"{r.method}+text"
+                elif r.number:
                     r.verified = False
-                    r.error = ("modeli i dytë e lexon ndryshe: " + second[1].rsplit("/", 1)[-1]
-                               if second[1] else "modeli i dytë s'e lexon dot numrin")
-            if score < self.min_score:
-                r.verified = False
-                r.error = f"besueshmëri e ulët ({score:.2f})"
+                    r.error = f"teksti i PDF-së thotë {_tail(t)}, imazhi {_tail(r.number)}"
+                else:
+                    r.number, r.verified = t, False
+                    r.error = f"numri nga teksti i PDF-së ({_tail(t)}) s'u konfirmua nga imazhi"
         except Exception as e:  # noqa: BLE001
             r.error = f"{type(e).__name__}: {e}"
         finally:
             r.seconds = time.perf_counter() - t0
         return r
+
+    def _read_image(self, img, r: Result) -> None:
+        m = self.roi_margin
+        regions = [("roi", (x0 - m, y0 - m, x1 + m, y1 + m)) for x0, y0, x1, y1 in self.rois]
+        # Shiritat anesore: provo fillimisht ate qe ka funksionuar me shpesh.
+        regions += sorted([
+            ("top", (0, 0, 1, 0.40)), ("right", (0.60, 0, 1, 1)),
+            ("left", (0, 0, 0.40, 1)), ("bottom", (0, 0.60, 1, 1)),
+        ], key=lambda kv: -self._hits.get(kv[0], 0))
+        regions.append(("page", (0, 0, 1, 1)))
+
+        found = None
+        self._edge = False
+        self._others = set()
+        for name, rect in regions:
+            found = self._try(img, rect)
+            if found:
+                r.method = name
+                break
+        if not found:
+            r.error = ("numri prek skajin e faqes (mund të jetë i prerë)" if self._edge
+                       else "numri nuk u gjet")
+            return
+
+        num, score, box, dconf = found
+        r.number, r.score, r.box = num, score, tuple(float(v) for v in box)
+        others = set(self._others)
+        if r.method in _SIDES:
+            # U gjet ne nje shirit anesor (jo ne zonen e njohur): sigurohu qe faqja s'ka edhe nje
+            # numer tjeter "NR." (p.sh. fature korrigjuese "per faturen NR. ..."), qe mund te ishte
+            # numri i vertete ne nje shirit tjeter.
+            H, W = img.shape[:2]
+            texts, boxes, _, _ = run_ocr(self.engine, img)
+            g = 0.5
+            bw, bh = (box[2] - box[0]) * W, (box[3] - box[1]) * H
+            near = (box[0] * W - g * bw - 20, box[1] * H - g * bh - 20,
+                    box[2] * W + g * bw + 20, box[3] * H + g * bh + 20)
+            others |= other_numbers(texts, boxes=boxes, near=near) - {num}
+        if others:
+            r.error = "disa numra të ndryshëm në faqe: " + ", ".join(
+                _tail(n) for n in sorted(others | {num}))
+            return
+        self._remember(box)
+        self._hits[r.method] = self._hits.get(r.method, 0) + 1
+        self._vdig = None
+        r.verified = self._verify(img, box, num) if self.verify else True
+        dconf = digits_unclear(dconf, self._vdig)
+        if not r.verified:
+            r.error = "leximi i dytë nuk përputhet"
+        if dconf < self.min_digit:
+            r.verified = False
+            r.error = f"një shifër e paqartë ({dconf:.2f})"
+        elif r.verified and dconf < SECOND_BELOW:
+            # Nje shifer jo plotesisht e qarte: pyet modelin e dyte (gabon ndryshe nga i pari).
+            second = self._second_read(img, box, num)
+            if second is not None and not second[0]:
+                r.verified = False
+                r.error = ("modeli i dytë e lexon ndryshe: " + _tail(second[1])
+                           if second[1] else "modeli i dytë s'e lexon dot numrin")
+        if score < self.min_score:
+            r.verified = False
+            r.error = f"besueshmëri e ulët ({score:.2f})"
 
 
 def remember(rois: list, box, keep: int = 4):
@@ -615,8 +690,22 @@ def place(src: Path, dst_dir: Path, name: str, dry: bool = False) -> str:
     if target is None:
         return "(ekziston)"
     if not dry:
-        shutil.copy2(src, target)
+        # Kopjo ne nje skedar te perkohshem dhe riemertoje vetem kur kopja eshte e plote: nese programi
+        # nderpritet (mbyllje, korrent), s'mbetet kurre nje PDF gjysme e kopjuar me emrin e sakte.
+        part = target.with_name(f"{target.name}.{os.getpid()}{PART}")  # unik: dy dritare njekohesisht
+        try:
+            shutil.copy2(src, part)
+            os.replace(part, target)
+        except BaseException:
+            try:
+                part.unlink()
+            except OSError:
+                pass
+            raise
     return target.name
+
+
+PART = ".pdf_rename_part"
 
 
 # --------------------------------------------------------------------------- #
@@ -640,8 +729,10 @@ def plan_workers(n_files: int):
 MULTI_MIN_FILES = 40
 
 
-def run_files(files, workers=1, threads=1, verify=True, min_score=0.80, rois=(), hits=None):
-    """Gjeneron Result per cdo skedar (ne te njejtin rend). rois/hits: zonat e njohura."""
+def run_files(files, workers=1, threads=1, verify=True, min_score=0.80, rois=(), hits=None, work=None):
+    """Gjeneron Result per cdo skedar (ne te njejtin rend). rois/hits: zonat e njohura.
+    work: funksioni i procesit (vetem per teste; parazgjedhja _work)."""
+    work = work or _work
     initargs = (threads, verify, min_score, list(rois), dict(hits or {}))
     if workers == 1:
         _init_worker(*initargs)
@@ -671,21 +762,48 @@ def run_files(files, workers=1, threads=1, verify=True, min_score=0.80, rois=(),
         # "spawn" (si ne Windows) edhe ne Linux: fork pas ngarkimit te OpenVINO e bllokon procesin.
         import multiprocessing as mp
         from collections import deque
-        ex = ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"),
-                                 initializer=_init_worker, initargs=initargs)
-        try:
+        from concurrent.futures.process import BrokenProcessPool
+
+        def pool():
+            return ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"),
+                                       initializer=_init_worker, initargs=initargs)
+        ex = pool()
+        it = iter([str(f) for f in files])
+        q = deque()
+
+        def topup():
             # Vetem pak fatura ne radhe: "Ndalo" ndal menjehere, pa pritur gjithe listen.
-            q, it = deque(), iter(files)
-            for f in it:
-                q.append(ex.submit(_work, str(f)))
-                if len(q) >= workers * 3:
-                    break
+            while len(q) < workers * 3:
+                f = next(it, None)
+                if f is None:
+                    return
+                q.append((f, ex.submit(work, f)))
+        try:
+            topup()
             while q:
-                res = q.popleft().result()
-                nxt = next(it, None)
-                if nxt is not None:
-                    q.append(ex.submit(_work, str(nxt)))
+                f, fut = q.popleft()
+                try:
+                    res = fut.result()
+                except BrokenProcessPool:
+                    # Nje proces OCR u rrezua (p.sh. nga nje PDF e keqe) dhe s'dihet cila fature e
+                    # shkaktoi: faturat qe ishin ne pune provohen nje nga nje ne procese te reja. Ajo qe
+                    # e rrezon perseri shkon per kontroll; te tjerat dhe puna vazhdojne normalisht.
+                    suspects = [f] + [g for g, _ in q]
+                    q.clear()
+                    ex.shutdown(wait=False, cancel_futures=True)
+                    ex = pool()
+                    for g in suspects:
+                        try:
+                            res = ex.submit(work, g).result()
+                        except BrokenProcessPool:
+                            ex.shutdown(wait=False, cancel_futures=True)
+                            ex = pool()
+                            res = Result(src=g, error="programi s'e përpunoi dot (procesi u rrëzua)")
+                        yield res
+                    topup()
+                    continue
                 yield res
+                topup()
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
 
@@ -752,6 +870,13 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
     if not files:
         return summ
 
+    if out.is_dir() and not dry_run:
+        for f in out.glob("*" + PART):  # kopje te paperfunduara nga nje nderprerje e meparshme
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
     w, th = plan_workers(len(files))
     summ.device = DEVICE_LABEL
     if on_start:
@@ -796,12 +921,15 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
                     error, dup = f"numri ekziston tashmë te kopjet: {name}", True
                 else:
                     seen[name] = (str(p.relative_to(base)) if base in p.parents else p.name, res.number)
-            if res.number and res.verified and not dup and not odd:
-                new = place(p, out, name, dry_run)
-                status = "OK"
-            else:
-                new = place(p, out, review_name(p), dry_run)
-                status = "REVIEW"
+            ok = res.number and res.verified and not dup and not odd
+            status = "OK" if ok else "REVIEW"
+            try:
+                new = place(p, out, name if ok else review_name(p), dry_run)
+            except OSError as e:
+                # P.sh. disk plot, pa leje shkrimi, shteg shume i gjate: kjo fature s'kopjohet,
+                # puna vazhdon me te tjerat.
+                new, status = "", "REVIEW"
+                error = f"kopja s'u krijua: {e.strerror or e}"
             row = Row(p.name, res.number or "", new, status, res.method, round(res.score, 4),
                       round(res.seconds, 3), error, dup)
             rows.append(row)
@@ -822,13 +950,19 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
     summ.duplicates = sum(r.duplicate for r in rows)
     if not dry_run and rows:
         out.mkdir(parents=True, exist_ok=True)
-        summ.report = out / "raporti.csv"
-        with open(summ.report, "w", newline="", encoding="utf-8-sig") as f:
-            wr = csv.writer(f)
-            wr.writerow(["skedari", "numri", "emri_i_ri", "statusi", "metoda", "score",
-                         "sekonda", "arsyeja"])
-            wr.writerows([[r.file, r.number, r.new_name, r.status, r.method, r.score,
-                           r.seconds, r.error] for r in rows])
+        data = [["skedari", "numri", "emri_i_ri", "statusi", "metoda", "score", "sekonda", "arsyeja"]]
+        data += [[r.file, r.number, r.new_name, r.status, r.method, r.score, r.seconds, r.error]
+                 for r in rows]
+        for k in range(1, 10):
+            # raporti.csv i hapur ne Excel eshte i kycur ne Windows -> raporti (2).csv, ...
+            rep_path = out / ("raporti.csv" if k == 1 else f"raporti ({k}).csv")
+            try:
+                with open(rep_path, "w", newline="", encoding="utf-8-sig") as f:
+                    csv.writer(f).writerows(data)
+                summ.report = rep_path
+                break
+            except OSError:
+                continue
     return summ
 
 
