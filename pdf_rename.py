@@ -85,16 +85,26 @@ def _clean(m: re.Match) -> str | None:
     return f"{a}-{b}/{c}"
 
 
-def _digit_conf(m: re.Match, conf) -> float:
-    """Besueshmeria me e ulet e nje shifre te numrit (1.0 kur s'dihet).
+def _digit_conf(m: re.Match, conf):
+    """Besueshmeria e cdo shifre te numrit (lista, ne rend), ose None kur s'dihet.
 
     Mesatarja e rreshtit mund te jete 0.99 edhe kur nje shifer e vetme eshte e paqarte
     (p.sh. "4" e mbuluar nga nje vije lexohet "1"): kjo e kap ate shifer.
     """
     if conf is None or len(conf) != len(m.string):
-        return 1.0
+        return None
     pos = [i for g in "abc" for i in range(m.start(g), m.end(g)) if not m.string[i].isspace()]
-    return float(min(conf[i] for i in pos)) if pos else 1.0
+    return [float(conf[i]) for i in pos] or None
+
+
+def digits_unclear(first, second) -> float:
+    """Besueshmeria e shifres me te paqarte, duke marre per cdo shifer leximin me te qarte nga
+    te dy leximet (shifra quhet e paqarte vetem kur te dy leximet jane te pasigurt per te)."""
+    if not first:
+        return 1.0
+    if second and len(second) == len(first):
+        return min(max(a, b) for a, b in zip(first, second))
+    return min(first)
 
 
 def _anchor_before(anchor, box) -> bool:
@@ -112,7 +122,7 @@ def _anchor_before(anchor, box) -> bool:
 
 
 def find_number(texts, boxes=None, scores=None, confs=None):
-    """Kthen (numri, score, indeksi_i_kutise, besueshmeria_min_e_shifrave) ose None."""
+    """Kthen (numri, score, indeksi_i_kutise, besueshmeria_e_shifrave) ose None."""
     best = None
     for i, t in enumerate(texts):
         for m in NUMBER_RE.finditer(t):
@@ -293,6 +303,7 @@ class Extractor:
     min_digit: float = 0.75  # besueshmeria minimale e cdo shifre te numrit
     _hits: dict = field(default_factory=dict)
     _edge: bool = False
+    _vdig: list | None = None
 
     def _try(self, img, rect, _retry: bool = True):
         """OCR ne nje drejtkendesh te normalizuar te faqes."""
@@ -343,6 +354,7 @@ class Extractor:
                           interpolation=cv2.INTER_CUBIC)
         texts, boxes, scores, confs = run_ocr(self.engine, crop)
         hit = find_number(texts, boxes, scores, confs)
+        self._vdig = hit[3] if hit is not None and hit[0] == expected else None
         if hit is None:
             # Kutia e ngushte mund te kete prere "NR." -> pranoje numrin pa ankore.
             for t in texts:
@@ -397,7 +409,9 @@ class Extractor:
             r.number, r.score, r.box = num, score, tuple(float(v) for v in box)
             self._remember(box)
             self._hits[r.method] = self._hits.get(r.method, 0) + 1
+            self._vdig = None
             r.verified = self._verify(img, box, num) if self.verify else True
+            dconf = digits_unclear(dconf, self._vdig)
             if not r.verified:
                 r.error = "leximi i dytë nuk përputhet"
             if dconf < self.min_digit:
@@ -709,7 +723,7 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
         gen.close()
 
     summ.seconds = time.perf_counter() - t0
-    if zones_file and not dry_run and rois:
+    if zones_file and not dry_run and (rois or ndigits):
         save_zones(rois, run_hits or hits, zones_file,
                    ndigits.most_common(1)[0][0] if ndigits else ndig)
     summ.ok = sum(r.status == "OK" for r in rows)

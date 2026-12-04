@@ -44,7 +44,10 @@ def test_digit_confidence():
     conf = np.full(len(text), 0.99)
     conf[text.index("4")] = 0.55  # nje shifer e paqarte, mesatarja mbetet e larte
     hit = P.find_number([text], None, [float(conf.mean())], [conf])
-    assert hit[0] == "1-2/0274807" and abs(hit[3] - 0.55) < 1e-9
+    assert hit[0] == "1-2/0274807" and abs(min(hit[3]) - 0.55) < 1e-9
+    # leximi i dyte e sheh qarte ate shifer -> e qarte; i pasigurt edhe ai -> e paqarte
+    assert P.digits_unclear(hit[3], [0.99] * len(hit[3])) > 0.9
+    assert P.digits_unclear(hit[3], [0.6] * len(hit[3])) < 0.75
 
 
 def test_filename():
