@@ -65,7 +65,12 @@ def test_digit_count_series_change():
 def test_digit_count_mixed():
     # Dosje me dy seri (7 dhe 6 shifra, gati gjysme per gjysme): s'ka "zakonisht" -> asnje kontroll nga ky rregull.
     nums = [f"1-2/02748{i:02d}" if i % 2 else f"4-2/0274{i:02d}" for i in range(20)]
-    rows, _, _ = _job(nums)
+    saved = P.DEFAULT_DIGITS, P.DEFAULT_SERIES
+    P.DEFAULT_DIGITS = P.DEFAULT_SERIES = None  # pa formatin fillestar
+    try:
+        rows, _, _ = _job(nums)
+    finally:
+        P.DEFAULT_DIGITS, P.DEFAULT_SERIES = saved
     assert all("shifra" not in r.error for r in rows.values()), [r.error for r in rows.values()]
 
 
@@ -76,6 +81,20 @@ def test_series_misread():
     bad = rows["f010.pdf"]
     assert bad.status == "REVIEW" and "seria 1-27/" in bad.error, bad
     assert all(r.status == "OK" for k, r in rows.items() if k != "f010.pdf")
+
+
+def test_first_invoice_ever():
+    # Instalim i ri, fatura e pare: "/" e fshehur -> "1-27/71717" -> kontroll (formati fillestar 1-2/ + 7)
+    rows, _, _ = _job(["1-27/71717"])
+    assert rows["f000.pdf"].status == "REVIEW", rows
+    rows, _, _ = _job(["1-2/0274807"])
+    assert rows["f000.pdf"].status == "OK", rows
+
+
+def test_other_format_adapts():
+    # Faturat e perdoruesit kane tjeter format (4-2/ + 6): vetem e para shkon per kontroll.
+    rows, _, _ = _job([f"4-2/0274{i:02d}" for i in range(10)])
+    assert sum(r.status == "REVIEW" for r in rows.values()) <= 1, [r.error for r in rows.values()]
 
 
 def test_series_remembered_and_change():
@@ -91,7 +110,12 @@ def test_series_remembered_and_change():
 
 def test_duplicates():
     nums = ["1-2/0274807", "1-2/0274807", "4-2/0274807", "1-2/0274808"]
-    rows, _, out = _job(nums)
+    saved = P.DEFAULT_DIGITS, P.DEFAULT_SERIES
+    P.DEFAULT_DIGITS = P.DEFAULT_SERIES = None  # vetem rregulli i dyfishave
+    try:
+        rows, _, out = _job(nums)
+    finally:
+        P.DEFAULT_DIGITS, P.DEFAULT_SERIES = saved
     assert rows["f000.pdf"].status == "OK"
     assert rows["f001.pdf"].duplicate and "përsëritur" in rows["f001.pdf"].error
     assert rows["f002.pdf"].duplicate and "është marrë nga" in rows["f002.pdf"].error

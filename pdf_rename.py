@@ -618,6 +618,11 @@ def remember(rois: list, box, keep: int = 4):
 # Kujtesa e zonave ndermjet ekzekutimeve: fatura e pare e punes se ardhshme lexohet
 # menjehere ne zonen e njohur; nese s'e gjen aty, vazhdon si zakonisht (anet, faqja).
 ZONES_FILE = Path.home() / ".pdf_rename_zonat.json"
+# Formati i faturave ("NR. 1-2/0274807") para se programi te mesoje nga puna e pare: pa te, nje numer
+# si "1-27/71717" ("/" e fshehur nga nje vije stilolapsi) s'dallohet nga nje seri e vertete. Nese
+# faturat kane format tjeter, programi pershtatet pas 2-3 faturave (e para shkon per kontroll).
+DEFAULT_DIGITS = 7
+DEFAULT_SERIES = "1-2"
 _SIDES = ("top", "right", "left", "bottom")
 
 
@@ -904,6 +909,7 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
     t0 = time.perf_counter()
     rows = []
     rois, hits, ndig, ser = load_zones(zones_file) if zones_file else ([], {}, None, None)
+    ndig, ser = ndig or DEFAULT_DIGITS, ser or DEFAULT_SERIES
     # Sa shifra ka zakonisht numri (pjesa pas "/"): nje numer me me pak/shume shifra eshte
     # zakonisht i prere ose i lexuar keq -> per kontroll. Puna e meparshme vlen si 3 fatura.
     ndigits = Counter({ndig: 3}) if ndig else Counter()
