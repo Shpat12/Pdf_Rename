@@ -226,7 +226,10 @@ def scenarios():
             add("A2 palosje", f"{key} {i}", truth, "S", None, lambda k=key, i=i: pdf(fold(img(k), k, R(f"f{i}", k))))
             add("A2 vrime", f"{key} {i}", truth, "S", None, lambda k=key, i=i: pdf(punch(img(k), k, R(f"p{i}", k))))
         for where in ("rresht-nen-titull", "afer", "larg"):
-            add("A2 numer i dyte NR", f"{key} {where}", truth, "KONTROLL", "disa numra",
+            # Kur vendi i numrit dihet, programi lexon vetem zonen e tij: nje "NR." tjeter larg saj s'shihet
+            # (numri i zones lexohet sakte); duhet vetem qe emri te mos dale i gabuar.
+            exp = "S" if where != "afer" and os.environ.get("STRES_MENYRA") == "programi" else "KONTROLL"
+            add("A2 numer i dyte NR", f"{key} {where}", truth, exp, "disa numra",
                 lambda k=key, w=where: pdf(second_nr(img(k), k, w)))
         add("A2 numer i dyte NR", f"{key} i njejti numer dy here", truth, "S", None,
             lambda k=key, t=truth: pdf(second_nr(img(k), k, "larg", t)))

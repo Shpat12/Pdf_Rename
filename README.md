@@ -49,13 +49,15 @@ nëse do të fshihet edhe dosja e projektit (kodi mbetet në GitHub). Të duhet 
 * Siguria e leximit: numri lexohet dy herë dhe kontrollohet çdo shifër veç e veç. Kur ndonjë shifër
   s'është plotësisht e qartë, e lexon edhe një model i dytë (PP-OCRv6 medium); nëse s'pajtohen, fatura
   shkon `_Per_Kontroll`. Po ashtu shkon për kontroll numri që prek skajin e faqes (mund të jetë i prerë)
-  ose që ka më pak/më shumë shifra se zakonisht. Për kontroll shkon edhe faqja me dy numra të ndryshëm
-  "NR." (p.sh. faturë korrigjuese që përmend një faturë tjetër) dhe teksti i skanerit që s'përputhet me
-  imazhin. Në një stres-test me 864 fatura të dëmtuara qëllimisht (turbullim, zhurmë, njolla, vija mbi
-  numër, faqe të prera etj.) programi s'dha asnjë numër të gabuar: 705 u lexuan saktë, të tjerat shkuan
-  `_Per_Kontroll`. Testet e tjera (vula, shkrim dore, marker, numër i dytë, lloje PDF-sh, numër i prerë:
-  240 skenarë) dhanë 0 numra të gabuar. Me numra sintetikë me të 10 shifrat (1066 lexime) mbeti 1 gabim,
-  vetëm në dëmtimin më të rëndë (~90 dpi + turbullim + zhurmë), ku numri s'lexohet as me sy.
+  ose që ka më pak/më shumë shifra, ose seri tjetër (p.sh. `1-27/` në vend të `1-2/`) se zakonisht.
+  Për kontroll shkon edhe faqja me dy numra të ndryshëm "NR." pranë njëri-tjetrit (p.sh. faturë
+  korrigjuese që përmend një faturë tjetër) dhe teksti i skanerit që s'përputhet me imazhin. Kur vendi i
+  numrit dihet, programi lexon vetëm atë zonë, kështu që një "NR." tjetër larg saj s'shihet (emri del
+  sipas numrit në zonën e zakonshme).
+  Stres-testi si në program (vendi i numrit i njohur, 2170 lexime: 864 fatura të dëmtuara qëllimisht,
+  1066 numra sintetikë me të 10 shifrat, 240 skenarë si vula, shkrim dore, numër i prerë, lloje PDF-sh)
+  dha **0 numra të gabuar**: 1577 u lexuan saktë, 593 shkuan `_Per_Kontroll` (shumica dëmtime të rënda
+  ose numra me format tjetër nga i zakonshmi). Në ~285 fatura reale/variante: 0 numra të gabuar.
 * Kopjimi është i sigurt: kopja shkruhet si skedar i përkohshëm dhe merr emrin vetëm kur është e plotë;
   nëse ikën korrenti s'mbetet kurrë një PDF gjysmë e kopjuar. Disku plot ose `raporti.csv` i hapur në
   Excel s'e ndalin punën (raporti shkruhet si `raporti (2).csv`).
@@ -78,7 +80,7 @@ nëse do të fshihet edhe dosja e projektit (kodi mbetet në GitHub). Të duhet 
 | `tests\test_find_number.py` | test i shpejtë i leximit të numrit: `python tests\test_find_number.py` -> `OK` |
 | `tests\test_rules.py` | rregullat (shifrat, dyfishat): `python tests\test_rules.py` |
 | `tests\test_files.py` | skedarët dhe ndërprerjet: `python tests\test_files.py C:\FaturaTest` |
-| `tests\stress\run_stress.py` | stres-testi i leximit: `python tests\stress\run_stress.py C:\FaturaTest` (~1-2 orë; `--shpejt` ~20 min) |
+| `tests\stress\run_stress.py` | stres-testi i leximit: `python tests\stress\run_stress.py C:\FaturaTest` (`--si-programi` ~25 min, si në punën e përditshme; pa të, si fatura e parë: ~1-2 orë) |
 | `tests\stress\scale.py` | 1000 fatura: koha, memoria, Ndalo: `python tests\stress\scale.py C:\FaturaTest 1000 C:\Prova` |
 
 `C:\FaturaTest`: 1-3 fatura të vërteta, të skanuara mirë (s'ruhen në repo). Testet punojnë mbi kopje.
