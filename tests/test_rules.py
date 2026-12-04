@@ -69,6 +69,26 @@ def test_digit_count_mixed():
     assert all("shifra" not in r.error for r in rows.values()), [r.error for r in rows.values()]
 
 
+def test_series_misread():
+    # "/" e lexuar si shifer: "1-2/7171717" -> "1-27/1717171" (7 shifra, por seria ndryshon) -> kontroll
+    nums = [f"1-2/02748{i:02d}" for i in range(10)] + ["1-27/1717171"]
+    rows, _, _ = _job(nums)
+    bad = rows["f010.pdf"]
+    assert bad.status == "REVIEW" and "seria 1-27/" in bad.error, bad
+    assert all(r.status == "OK" for k, r in rows.items() if k != "f010.pdf")
+
+
+def test_series_remembered_and_change():
+    with tempfile.TemporaryDirectory() as tmp:
+        zf = Path(tmp) / "z.json"
+        P.save_zones([], {}, zf, 7, "1-2")
+        assert P.load_zones(zf)[3] == "1-2"
+    # seri e re e qendrueshme (4-2/) pas punes me 1-2/: pershtatet pas pak faturash
+    nums = [f"4-2/02748{i:02d}" for i in range(20)]
+    rows, _, _ = _job(nums, zones=7)
+    assert sum(r.status == "OK" for r in rows.values()) >= 16
+
+
 def test_duplicates():
     nums = ["1-2/0274807", "1-2/0274807", "4-2/0274807", "1-2/0274808"]
     rows, _, out = _job(nums)

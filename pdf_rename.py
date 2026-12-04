@@ -443,30 +443,34 @@ class Extractor:
         return num, score, (bx0, by0, bx1, by1), dconf
 
     @staticmethod
-    def _zoom(img, box):
-        """Zona e numrit me pak hapesire perreth, e zmadhuar 2x."""
+    def _zoom(img, box, f=2):
+        """Zona e numrit me pak hapesire perreth, e zmadhuar f here."""
         H, W = img.shape[:2]
         bx0, by0, bx1, by1 = box
         pw, ph = (bx1 - bx0) * 0.25, (by1 - by0) * 0.6
         X0, Y0 = int(max(0, bx0 - pw) * W), int(max(0, by0 - ph) * H)
         X1, Y1 = int(min(1, bx1 + pw) * W), int(min(1, by1 + ph) * H)
-        return cv2.resize(img[Y0:Y1, X0:X1], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        crop = img[Y0:Y1, X0:X1]
+        return crop if f == 1 else cv2.resize(crop, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
 
     def _second_read(self, img, box, expected):
-        """Mendimi i dyte (model tjeter): (pajtohet?, numri qe lexoi), ose None kur s'ka model."""
+        """Mendimi i dyte (model tjeter): (pajtohet?, numri qe lexoi), ose None kur s'ka model.
+        Lexon zonen ne dy madhesi (1x dhe 2x): ne skanime te keqija nje shifer mund te duket ndryshe
+        ne njeren madhesi, dhe atehere leximet s'pajtohen -> per kontroll."""
         if self._second is False:
             self._second = self.second_opinion() if self.second_opinion else None
         if self._second is None:
             return None
-        texts, boxes, scores, _ = run_ocr(self._second, self._zoom(img, box))
-        hit = find_number(texts, boxes, scores)
-        if hit is None:
-            for t in texts:
-                m = BARE_RE.match(t) or BARE_RE.search(t.replace(" ", ""))
-                if m and _clean(m) == expected:
-                    return True, expected
-            return False, None
-        return hit[0] == expected, hit[0]
+        for f in (2, 1):
+            texts, boxes, scores, _ = run_ocr(self._second, self._zoom(img, box, f))
+            hit = find_number(texts, boxes, scores)
+            if hit is None:
+                if not any((m := BARE_RE.match(t) or BARE_RE.search(t.replace(" ", ""))) and _clean(m) == expected
+                           for t in texts):
+                    return False, None
+            elif hit[0] != expected:
+                return False, hit[0]
+        return True, expected
 
     def _verify(self, img, box, expected):
         """Lexim i dyte, i pavarur: zona e numrit e zmadhuar 2x."""
@@ -608,24 +612,29 @@ _SIDES = ("top", "right", "left", "bottom")
 
 
 def load_zones(path: Path = ZONES_FILE):
-    """(zonat, numerimi_i_aneve, shifrat_e_zakonshme); bosh nese skedari mungon ose eshte i demtuar."""
+    """(zonat, numerimi_i_aneve, shifrat_e_zakonshme, seria_e_zakonshme); bosh nese skedari mungon ose
+    eshte i demtuar."""
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
         rois = [tuple(float(v) for v in b) for b in d.get("zonat", [])][:4]
         if not all(len(b) == 4 and all(-0.5 <= v <= 1.5 for v in b) for b in rois):
-            return [], {}, None
+            return [], {}, None, None
         hits = {k: int(v) for k, v in d.get("anet", {}).items() if k in _SIDES}
         ndig = d.get("shifrat")
-        return rois, hits, (int(ndig) if isinstance(ndig, int) and 3 <= ndig <= 12 else None)
+        ser = d.get("seria")
+        return (rois, hits, (int(ndig) if isinstance(ndig, int) and 3 <= ndig <= 12 else None),
+                ser if isinstance(ser, str) and re.fullmatch(r"\d{1,3}-\d{1,3}", ser) else None)
     except Exception:
-        return [], {}, None
+        return [], {}, None, None
 
 
-def save_zones(rois, hits, path: Path = ZONES_FILE, ndig=None):
+def save_zones(rois, hits, path: Path = ZONES_FILE, ndig=None, series=None):
     try:
         d = {"zonat": [list(b) for b in rois], "anet": hits}
         if ndig:
             d["shifrat"] = ndig
+        if series:
+            d["seria"] = series
         path.write_text(json.dumps(d, indent=1), encoding="utf-8")
     except Exception:
         pass
@@ -884,10 +893,12 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
 
     t0 = time.perf_counter()
     rows = []
-    rois, hits, ndig = load_zones(zones_file) if zones_file else ([], {}, None)
+    rois, hits, ndig, ser = load_zones(zones_file) if zones_file else ([], {}, None, None)
     # Sa shifra ka zakonisht numri (pjesa pas "/"): nje numer me me pak/shume shifra eshte
     # zakonisht i prere ose i lexuar keq -> per kontroll. Puna e meparshme vlen si 3 fatura.
     ndigits = Counter({ndig: 3}) if ndig else Counter()
+    # Po ashtu seria ("1-2" te "NR. 1-2/0274807"): "1-27/71717" eshte zakonisht "/" e lexuar keq.
+    series = Counter({ser: 3}) if ser else Counter()
     run_hits = {}  # anet e kesaj pune (zevendesojne te vjetrat, qe te ndjekin shabllonin aktual)
     seen = {}  # numri -> fatura e pare me kete numer ne kete pune
     gen = run_files(files, w, th, verify, min_score, rois, hits)
@@ -906,11 +917,18 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
                 common, cnt = ndigits.most_common(1)[0] if ndigits else (n, 0)
                 odd = n != common and cnt >= 3 and cnt >= 0.8 * sum(ndigits.values())
                 ndigits[n] += 1
+                pre = res.number.rsplit("/", 1)[0]
+                s_common, s_cnt = series.most_common(1)[0] if series else (pre, 0)
+                odd_ser = pre != s_common and s_cnt >= 3 and s_cnt >= 0.8 * sum(series.values())
+                series[pre] += 1
                 # Krahasohet emri (pjesa e fundit e numrit): dy fatura me te njejtin emer
                 # s'mund te kene te njejten kopje.
                 first = seen.get(name)
                 if odd:
                     error = f"numri ka {n} shifra, zakonisht {common}: mund të jetë i prerë"
+                elif odd_ser:
+                    odd = True
+                    error = f"seria {pre}/ ndryshon nga e zakonshmja {s_common}/: mund të jetë lexuar keq"
                 elif first is not None:
                     f_file, f_num = first
                     error = (f"numër i përsëritur: e njëjtë me {f_file}" if f_num == res.number else
@@ -944,7 +962,8 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
     summ.seconds = time.perf_counter() - t0
     if zones_file and not dry_run and (rois or ndigits):
         save_zones(rois, run_hits or hits, zones_file,
-                   ndigits.most_common(1)[0][0] if ndigits else ndig)
+                   ndigits.most_common(1)[0][0] if ndigits else ndig,
+                   series.most_common(1)[0][0] if series else ser)
     summ.ok = sum(r.status == "OK" for r in rows)
     summ.review = len(rows) - summ.ok
     summ.duplicates = sum(r.duplicate for r in rows)
