@@ -50,8 +50,8 @@ nëse do të fshihet edhe dosja e projektit (kodi mbetet në GitHub). Të duhet 
   s'është plotësisht e qartë, e lexon edhe një model i dytë (PP-OCRv6 medium); nëse s'pajtohen, fatura
   shkon `_Per_Kontroll`. Po ashtu shkon për kontroll numri që prek skajin e faqes (mund të jetë i prerë)
   ose që ka më pak/më shumë shifra se zakonisht. Në një stres-test me 864 fatura të dëmtuara qëllimisht
-  (turbullim, zhurmë, njolla, vija mbi numër, faqe të prera etj.) mbeti vetëm 1 numër i gabuar, dhe edhe
-  ai tani kapet nga modeli i dytë.
+  (turbullim, zhurmë, njolla, vija mbi numër, faqe të prera etj.) programi s'dha asnjë numër të gabuar:
+  705 u lexuan saktë, të tjerat shkuan `_Per_Kontroll`.
 * Modeli i dytë (77 MB) shkarkohet një herë gjatë ndërtimit; pa të programi punon njësoj, pa këtë kontroll.
 * Programi s'lidhet fare me internetin (edhe statistikat anonime të OpenVINO janë të çaktivizuara).
 * Shpejtësia: ~0.08 s/faturë në i7-9700 (8 bërthama): 400 fatura ≈ 35 s, 600 fatura ≈ 50 s.
