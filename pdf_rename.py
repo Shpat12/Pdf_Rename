@@ -430,11 +430,21 @@ def place(src: Path, dst_dir: Path, name: str, dry: bool = False) -> str:
 # Perpunimi
 # --------------------------------------------------------------------------- #
 def plan_workers(n_files: int):
-    """(procese, thread per proces). OpenVINO: pak procese me shume thread
-    (cdo proces ngarkon modelin vete); 1 proces per cdo 8 berthama."""
+    """(procese, thread per proces).
+
+    Nje proces OCR-je s'e mbush CPU-ne (pjeset e vogla te faqes paralelizohen dobet), prandaj per
+    pune te medha perdoren 2+ procese (1 per cdo 8 berthama), secili me aq thread sa berthama ka PC-ja:
+    i ngarkuar me te dyja, CPU s'mbetet bosh kur njeri pret. Per pak fatura 1 proces mjafton
+    (ngarkimi i modelit ne procesin e dyte kushton ~2 s).
+    """
     ncpu = os.cpu_count() or 1
-    w = max(1, min(n_files, ncpu // 8))
-    return w, max(1, ncpu // w)
+    if ncpu < 4 or n_files < MULTI_MIN_FILES:
+        return 1, ncpu
+    w = min(n_files, max(2, ncpu // 8))
+    return w, max(1, min(ncpu, 2 * ncpu // w))
+
+
+MULTI_MIN_FILES = 40
 
 
 def run_files(files, workers=1, threads=1, verify=True, min_score=0.80, rois=(), hits=None):
@@ -467,9 +477,24 @@ def run_files(files, workers=1, threads=1, verify=True, min_score=0.80, rois=(),
     else:
         # "spawn" (si ne Windows) edhe ne Linux: fork pas ngarkimit te OpenVINO e bllokon procesin.
         import multiprocessing as mp
-        with ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"),
-                                 initializer=_init_worker, initargs=initargs) as ex:
-            yield from ex.map(_work, map(str, files), chunksize=1)
+        from collections import deque
+        ex = ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"),
+                                 initializer=_init_worker, initargs=initargs)
+        try:
+            # Vetem pak fatura ne radhe: "Ndalo" ndal menjehere, pa pritur gjithe listen.
+            q, it = deque(), iter(files)
+            for f in it:
+                q.append(ex.submit(_work, str(f)))
+                if len(q) >= workers * 3:
+                    break
+            while q:
+                res = q.popleft().result()
+                nxt = next(it, None)
+                if nxt is not None:
+                    q.append(ex.submit(_work, str(nxt)))
+                yield res
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
 
 
 def list_pdfs(src: Path, recursive: bool = False):
