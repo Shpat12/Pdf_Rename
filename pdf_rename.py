@@ -252,6 +252,7 @@ def _hook_char_conf():
 # kur mungon, programi punon pa te. Gjate punes s'shkarkohet kurre gje.
 SECOND_MODEL = "PP-OCRv6_rec_medium.onnx"
 SECOND_BELOW = 0.99  # mendimi i dyte kerkohet kur shifra me e paqarte ka besueshmeri nen kete
+SECOND_MIN_DIGIT = 0.85  # modeli i dyte duhet te jete i sigurt per cdo shifer (ne te dyja madhesite)
 
 
 def second_model_path():
@@ -454,23 +455,27 @@ class Extractor:
         return crop if f == 1 else cv2.resize(crop, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
 
     def _second_read(self, img, box, expected):
-        """Mendimi i dyte (model tjeter): (pajtohet?, numri qe lexoi), ose None kur s'ka model.
+        """Mendimi i dyte (model tjeter): (pajtohet?, numri qe lexoi, shifra me e pasigurt), ose None
+        kur s'ka model.
         Lexon zonen ne dy madhesi (1x dhe 2x): ne skanime te keqija nje shifer mund te duket ndryshe
         ne njeren madhesi, dhe atehere leximet s'pajtohen -> per kontroll."""
         if self._second is False:
             self._second = self.second_opinion() if self.second_opinion else None
         if self._second is None:
             return None
+        least = 1.0
         for f in (2, 1):
-            texts, boxes, scores, _ = run_ocr(self._second, self._zoom(img, box, f))
-            hit = find_number(texts, boxes, scores)
+            texts, boxes, scores, confs = run_ocr(self._second, self._zoom(img, box, f))
+            hit = find_number(texts, boxes, scores, confs)
             if hit is None:
                 if not any((m := BARE_RE.match(t) or BARE_RE.search(t.replace(" ", ""))) and _clean(m) == expected
                            for t in texts):
-                    return False, None
+                    return False, None, 0.0
             elif hit[0] != expected:
-                return False, hit[0]
-        return True, expected
+                return False, hit[0], 0.0
+            elif hit[3]:
+                least = min(least, min(hit[3]))
+        return True, expected, least
 
     def _verify(self, img, box, expected):
         """Lexim i dyte, i pavarur: zona e numrit e zmadhuar 2x."""
@@ -591,6 +596,11 @@ class Extractor:
                 r.verified = False
                 r.error = ("modeli i dytë e lexon ndryshe: " + _tail(second[1])
                            if second[1] else "modeli i dytë s'e lexon dot numrin")
+            elif second is not None and second[2] < SECOND_MIN_DIGIT:
+                # Te dy modelet thone te njejtin numer, por i dyti s'eshte i sigurt per nje shifer:
+                # ne skanime shume te keqija te dy mund te gabojne njesoj.
+                r.verified = False
+                r.error = f"një shifër e paqartë edhe për modelin e dytë ({second[2]:.2f})"
         if score < self.min_score:
             r.verified = False
             r.error = f"besueshmëri e ulët ({score:.2f})"
