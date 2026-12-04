@@ -43,6 +43,9 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# OpenVINO dergon statistika anonime (Google Analytics) sa here importohet: programi s'del ne internet.
+os.environ["OPENVINO_TELEMETRY_OPTOUT"] = "1"
+
 import cv2
 import numpy as np
 import pymupdf

@@ -75,7 +75,7 @@ pyinstaller --noconfirm --clean --log-level WARN --windowed --name PdfRename ^
     --add-binary "%VIRTUAL_ENV%\Scripts\msvcp140_2.dll;." ^
     --add-binary "%VIRTUAL_ENV%\Scripts\vcruntime140.dll;." ^
     --add-binary "%VIRTUAL_ENV%\Scripts\vcruntime140_1.dll;." ^
-    --exclude-module onnxruntime ^
+    --exclude-module onnxruntime --exclude-module openvino_telemetry ^
     --hidden-import pdf_rename app.py || goto :err
 call deactivate
 if not exist "%OUT%\_internal\msvcp140.dll" (
