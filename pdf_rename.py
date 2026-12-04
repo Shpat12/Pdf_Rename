@@ -38,7 +38,9 @@ import os
 import re
 import shutil
 import sys
+import threading
 import time
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -83,8 +85,34 @@ def _clean(m: re.Match) -> str | None:
     return f"{a}-{b}/{c}"
 
 
-def find_number(texts, boxes=None, scores=None):
-    """Kthen (numri, score, indeksi_i_kutise) ose None."""
+def _digit_conf(m: re.Match, conf) -> float:
+    """Besueshmeria me e ulet e nje shifre te numrit (1.0 kur s'dihet).
+
+    Mesatarja e rreshtit mund te jete 0.99 edhe kur nje shifer e vetme eshte e paqarte
+    (p.sh. "4" e mbuluar nga nje vije lexohet "1"): kjo e kap ate shifer.
+    """
+    if conf is None or len(conf) != len(m.string):
+        return 1.0
+    pos = [i for g in "abc" for i in range(m.start(g), m.end(g)) if not m.string[i].isspace()]
+    return float(min(conf[i] for i in pos)) if pos else 1.0
+
+
+def _anchor_before(anchor, box) -> bool:
+    """A eshte "NR." ne te njejtin rresht, menjehere para/pas numrit? (cdo orientim i faqes)"""
+    a, b = np.asarray(anchor, float), np.asarray(box, float)
+    e1, e2 = b[1] - b[0], b[2] - b[1]
+    d = e1 if np.linalg.norm(e1) >= np.linalg.norm(e2) else e2  # drejtimi i leximit te numrit
+    d = d / max(1e-6, np.linalg.norm(d))
+    h = _line_h(b)
+    v = a.mean(0) - b.mean(0)
+    along = float(v @ d)
+    across = abs(float(d[0] * v[1] - d[1] * v[0]))
+    half = float(np.ptp(b @ d)) / 2
+    return across <= 0.8 * h and half - h <= abs(along) <= half + 3 * h
+
+
+def find_number(texts, boxes=None, scores=None, confs=None):
+    """Kthen (numri, score, indeksi_i_kutise, besueshmeria_min_e_shifrave) ose None."""
     best = None
     for i, t in enumerate(texts):
         for m in NUMBER_RE.finditer(t):
@@ -92,10 +120,11 @@ def find_number(texts, boxes=None, scores=None):
             if num:
                 s = float(scores[i]) if scores is not None else 1.0
                 if best is None or s > best[1]:
-                    best = (num, s, i)
+                    best = (num, s, i, _digit_conf(m, confs[i] if confs else None))
     if best or boxes is None:
         return best
-    # "NR." dhe numri ne dy kuti te ndara -> kerko kutite fqinje.
+    # "NR." dhe numri ne dy kuti te ndara: pranohet vetem kur "NR." eshte ngjitur me numrin
+    # ne te njejtin rresht. (Nje numer tjeter i faqes, p.sh. "201-85/201241", s'pranohet.)
     anchors = [i for i, t in enumerate(texts) if ANCHOR_RE.match(t)]
     for i, t in enumerate(texts):
         m = BARE_RE.match(t)
@@ -104,14 +133,9 @@ def find_number(texts, boxes=None, scores=None):
         num = _clean(m)
         if not num:
             continue
-        bi = np.asarray(boxes[i])
-        hi = _line_h(bi)
-        ci = bi.mean(0)
-        for j in anchors:
-            cj = np.asarray(boxes[j]).mean(0)
-            if np.linalg.norm(ci - cj) < 12 * hi:
-                s = float(scores[i]) if scores is not None else 1.0
-                return (num, s, i)
+        if any(_anchor_before(boxes[j], boxes[i]) for j in anchors):
+            s = float(scores[i]) if scores is not None else 1.0
+            return (num, s, i, _digit_conf(m, confs[i] if confs else None))
     return None
 
 
@@ -150,14 +174,58 @@ def make_engine(threads: int = 1):
     for k in ("Det", "Cls", "Rec"):
         params[f"{k}.engine_type"] = EngineType.OPENVINO
     logging.getLogger("RapidOCR").setLevel(logging.CRITICAL)
+    _hook_char_conf()
     return RapidOCR(params=params)
 
 
+_CONF = threading.local()
+
+
+def _hook_char_conf():
+    """RapidOCR jep vetem mesataren e rreshtit: ruaj edhe besueshmerine e cdo karakteri."""
+    try:
+        from rapidocr.ch_ppocr_rec.utils import CTCLabelDecode
+    except Exception:  # noqa: BLE001
+        return
+    orig = CTCLabelDecode.__call__
+    if getattr(orig, "_char_conf", False):
+        return
+
+    def call(self, preds, *a, **k):
+        out = orig(self, preds, *a, **k)
+        store = getattr(_CONF, "d", None)
+        if store is not None:
+            try:
+                idx, prob = preds.argmax(axis=2), preds.max(axis=2)
+                ignored = self.get_ignored_tokens()
+                for bi, (txt, _s) in enumerate(out[0]):
+                    ti = idx[bi]
+                    sel = np.ones(len(ti), bool)
+                    sel[1:] = ti[1:] != ti[:-1]
+                    for t in ignored:
+                        sel &= ti != t
+                    c = prob[bi][sel]
+                    if len(c) == len(txt):
+                        store[txt] = c
+            except Exception:  # noqa: BLE001
+                pass
+        return out
+
+    call._char_conf = True
+    CTCLabelDecode.__call__ = call
+
+
 def run_ocr(engine, img):
-    res = engine(img)
-    if res is None or res.txts is None or len(res.txts) == 0:
-        return [], [], []
-    return list(res.txts), list(res.boxes), list(res.scores)
+    """(tekstet, kutite, score-t, besueshmeria e cdo karakteri per cdo tekst ose None)."""
+    _CONF.d = {}
+    try:
+        res = engine(img)
+        if res is None or res.txts is None or len(res.txts) == 0:
+            return [], [], [], []
+        return (list(res.txts), list(res.boxes), list(res.scores),
+                [_CONF.d.get(t) for t in res.txts])
+    finally:
+        _CONF.d = None
 
 
 # --------------------------------------------------------------------------- #
@@ -222,7 +290,9 @@ class Extractor:
     roi_margin: float = 0.06
     min_score: float = 0.80
     verify: bool = True
+    min_digit: float = 0.75  # besueshmeria minimale e cdo shifre te numrit
     _hits: dict = field(default_factory=dict)
+    _edge: bool = False
 
     def _try(self, img, rect, _retry: bool = True):
         """OCR ne nje drejtkendesh te normalizuar te faqes."""
@@ -233,12 +303,19 @@ class Extractor:
         crop = img[Y0:Y1, X0:X1]
         if crop.size == 0:
             return None
-        texts, boxes, scores = run_ocr(self.engine, crop)
-        hit = find_number(texts, boxes, scores)
+        texts, boxes, scores, confs = run_ocr(self.engine, crop)
+        hit = find_number(texts, boxes, scores, confs)
         if not hit:
             return None
-        num, score, i = hit
+        num, score, i, dconf = hit
         b = np.asarray(boxes[i], dtype=float)
+        # Numri ngjitur me skajin e FAQES: skaneri mund ta kete prere ("1-2/0274" ne vend te
+        # "1-2/0274807") dhe zgjerimi s'ndihmon -> s'pranohet.
+        e = max(4.0, 0.3 * _line_h(b))
+        pb = b + (X0, Y0)
+        if pb[:, 0].min() <= e or pb[:, 1].min() <= e or pb[:, 0].max() >= W - 1 - e or pb[:, 1].max() >= H - 1 - e:
+            self._edge = True
+            return None
         bx0, by0 = (b.min(0) + (X0, Y0)) / (W, H)
         bx1, by1 = (b.max(0) + (X0, Y0)) / (W, H)
         # Nese kutia e tekstit prek skajin e crop-it (jo skajin e faqes), numri
@@ -253,7 +330,7 @@ class Extractor:
                 return None
             g = 0.15
             return self._try(img, (bx0 - g, by0 - g, bx1 + g, by1 + g), _retry=False)
-        return num, score, (bx0, by0, bx1, by1)
+        return num, score, (bx0, by0, bx1, by1), dconf
 
     def _verify(self, img, box, expected):
         """Lexim i dyte, i pavarur: zona e numrit e zmadhuar 2x."""
@@ -264,8 +341,8 @@ class Extractor:
         X1, Y1 = int(min(1, bx1 + pw) * W), int(min(1, by1 + ph) * H)
         crop = cv2.resize(img[Y0:Y1, X0:X1], None, fx=2, fy=2,
                           interpolation=cv2.INTER_CUBIC)
-        texts, boxes, scores = run_ocr(self.engine, crop)
-        hit = find_number(texts, boxes, scores)
+        texts, boxes, scores, confs = run_ocr(self.engine, crop)
+        hit = find_number(texts, boxes, scores, confs)
         if hit is None:
             # Kutia e ngushte mund te kete prere "NR." -> pranoje numrin pa ankore.
             for t in texts:
@@ -305,22 +382,27 @@ class Extractor:
             regions.append(("page", (0, 0, 1, 1)))
 
             found = None
+            self._edge = False
             for name, rect in regions:
                 found = self._try(img, rect)
                 if found:
                     r.method = name
                     break
             if not found:
-                r.error = "numri nuk u gjet"
+                r.error = ("numri prek skajin e faqes (mund të jetë i prerë)" if self._edge
+                           else "numri nuk u gjet")
                 return r
 
-            num, score, box = found
+            num, score, box, dconf = found
             r.number, r.score, r.box = num, score, tuple(float(v) for v in box)
             self._remember(box)
             self._hits[r.method] = self._hits.get(r.method, 0) + 1
             r.verified = self._verify(img, box, num) if self.verify else True
             if not r.verified:
                 r.error = "leximi i dytë nuk përputhet"
+            if dconf < self.min_digit:
+                r.verified = False
+                r.error = f"një shifër e paqartë ({dconf:.2f})"
             if score < self.min_score:
                 r.verified = False
                 r.error = f"besueshmëri e ulët ({score:.2f})"
@@ -347,22 +429,25 @@ _SIDES = ("top", "right", "left", "bottom")
 
 
 def load_zones(path: Path = ZONES_FILE):
-    """(zonat, numerimi_i_aneve); bosh nese skedari mungon ose eshte i demtuar."""
+    """(zonat, numerimi_i_aneve, shifrat_e_zakonshme); bosh nese skedari mungon ose eshte i demtuar."""
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
         rois = [tuple(float(v) for v in b) for b in d.get("zonat", [])][:4]
         if not all(len(b) == 4 and all(-0.5 <= v <= 1.5 for v in b) for b in rois):
-            return [], {}
+            return [], {}, None
         hits = {k: int(v) for k, v in d.get("anet", {}).items() if k in _SIDES}
-        return rois, hits
+        ndig = d.get("shifrat")
+        return rois, hits, (int(ndig) if isinstance(ndig, int) and 3 <= ndig <= 12 else None)
     except Exception:
-        return [], {}
+        return [], {}, None
 
 
-def save_zones(rois, hits, path: Path = ZONES_FILE):
+def save_zones(rois, hits, path: Path = ZONES_FILE, ndig=None):
     try:
-        path.write_text(json.dumps({"zonat": [list(b) for b in rois], "anet": hits}, indent=1),
-                        encoding="utf-8")
+        d = {"zonat": [list(b) for b in rois], "anet": hits}
+        if ndig:
+            d["shifrat"] = ndig
+        path.write_text(json.dumps(d, indent=1), encoding="utf-8")
     except Exception:
         pass
 
@@ -569,7 +654,10 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
 
     t0 = time.perf_counter()
     rows = []
-    rois, hits = load_zones(zones_file) if zones_file else ([], {})
+    rois, hits, ndig = load_zones(zones_file) if zones_file else ([], {}, None)
+    # Sa shifra ka zakonisht numri (pjesa pas "/"): nje numer me me pak/shume shifra eshte
+    # zakonisht i prere ose i lexuar keq -> per kontroll. Puna e meparshme vlen si 3 fatura.
+    ndigits = Counter({ndig: 3}) if ndig else Counter()
     run_hits = {}  # anet e kesaj pune (zevendesojne te vjetrat, qe te ndjekin shabllonin aktual)
     seen = {}  # numri -> fatura e pare me kete numer ne kete pune
     gen = run_files(files, w, th, verify, min_score, rois, hits)
@@ -580,14 +668,20 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
                 remember(rois, res.box)  # vetem zonat e verifikuara ruhen per heren tjeter
                 if res.method in _SIDES:
                     run_hits[res.method] = run_hits.get(res.method, 0) + 1
-            error, dup = res.error, False
+            error, dup, odd = res.error, False, False
             if res.number and res.verified:
                 # Numer i perseritur -> per kontroll (zakonisht fature e dyfishte ose gabim).
                 name = to_filename(res.number)
+                n = len(name) - len(".pdf")
+                common, cnt = ndigits.most_common(1)[0] if ndigits else (n, 0)
+                odd = n != common and cnt >= 3 and cnt >= 0.8 * sum(ndigits.values())
+                ndigits[n] += 1
                 # Krahasohet emri (pjesa e fundit e numrit): dy fatura me te njejtin emer
                 # s'mund te kene te njejten kopje.
                 first = seen.get(name)
-                if first is not None:
+                if odd:
+                    error = f"numri ka {n} shifra, zakonisht {common}: mund të jetë i prerë"
+                elif first is not None:
                     f_file, f_num = first
                     error = (f"numër i përsëritur: e njëjtë me {f_file}" if f_num == res.number else
                              f"emri {name} është marrë nga {f_file} (NR. {f_num})")
@@ -597,7 +691,7 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
                     error, dup = f"numri ekziston tashmë te kopjet: {name}", True
                 else:
                     seen[name] = (str(p.relative_to(base)) if base in p.parents else p.name, res.number)
-            if res.number and res.verified and not dup:
+            if res.number and res.verified and not dup and not odd:
                 new = place(p, out, name, dry_run)
                 status = "OK"
             else:
@@ -616,7 +710,8 @@ def process_folder(input_path, output=None, recursive=False, verify=True, min_sc
 
     summ.seconds = time.perf_counter() - t0
     if zones_file and not dry_run and rois:
-        save_zones(rois, run_hits or hits, zones_file)
+        save_zones(rois, run_hits or hits, zones_file,
+                   ndigits.most_common(1)[0][0] if ndigits else ndig)
     summ.ok = sum(r.status == "OK" for r in rows)
     summ.review = len(rows) - summ.ok
     summ.duplicates = sum(r.duplicate for r in rows)

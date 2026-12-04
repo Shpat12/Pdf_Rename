@@ -2,6 +2,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import numpy as np  # noqa: E402
+
 import pdf_rename as P  # noqa: E402
 
 CASES = {
@@ -28,10 +30,28 @@ def test_split_boxes():
     assert P.find_number(["NR.", "1-2/0274802"], boxes, [0.99, 0.98])[0] == "1-2/0274802"
 
 
+def test_anchor_same_line_only():
+    # "NR." vertikal mbi numrin vertikal (faqe e rrotulluar): pranohet
+    boxes = [[[0, 0], [30, 0], [30, 40], [0, 40]], [[0, 50], [30, 50], [30, 300], [0, 300]]]
+    assert P.find_number(["NR.", "1-2/0274802"], boxes, [0.99, 0.98])[0] == "1-2/0274802"
+    # Numri tjeter i faqes ne nje rresht tjeter (kur numri i vertete s'lexohet): s'pranohet
+    boxes = [[[0, 0], [40, 0], [40, 30], [0, 30]], [[50, 200], [300, 200], [300, 230], [50, 230]]]
+    assert P.find_number(["NR.", "201-85/201241"], boxes, [0.99, 1.0]) is None
+
+
+def test_digit_confidence():
+    text = "NR. 1-2/0274807"
+    conf = np.full(len(text), 0.99)
+    conf[text.index("4")] = 0.55  # nje shifer e paqarte, mesatarja mbetet e larte
+    hit = P.find_number([text], None, [float(conf.mean())], [conf])
+    assert hit[0] == "1-2/0274807" and abs(hit[3] - 0.55) < 1e-9
+
+
 def test_filename():
     assert P.to_filename("1-2/0274807") == "0274807.pdf"
     assert P.to_filename("4-2/027487") == "027487.pdf"
 
 
 if __name__ == "__main__":
-    test_regex(); test_split_boxes(); test_filename(); print("OK")
+    test_regex(); test_split_boxes(); test_anchor_same_line_only(); test_digit_confidence()
+    test_filename(); print("OK")
