@@ -225,11 +225,72 @@ def _hook_char_conf():
     CTCLabelDecode.__call__ = call
 
 
+# Mendimi i dyte: PP-OCRv6 medium (77 MB), nje model tjeter me gabime te ndryshme. Perdoret vetem
+# kur ndonje shifer s'eshte plotesisht e qarte. Shkarkohet nje here gjate ndertimit (build_exe.bat);
+# kur mungon, programi punon pa te. Gjate punes s'shkarkohet kurre gje.
+SECOND_MODEL = "PP-OCRv6_rec_medium.onnx"
+SECOND_BELOW = 0.99  # mendimi i dyte kerkohet kur shifra me e paqarte ka besueshmeri nen kete
+
+
+def second_model_path():
+    try:
+        import rapidocr
+        p = Path(rapidocr.__file__).resolve().parent / "models" / SECOND_MODEL
+        return p if p.is_file() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def make_second_engine(threads: int = 1):
+    """Motori i mendimit te dyte, ose None kur modeli s'eshte ne PC."""
+    path = second_model_path()
+    if path is None:
+        return None
+    from rapidocr import RapidOCR
+    from rapidocr.utils.typings import EngineType, ModelType, OCRVersion
+    params = {
+        "Global.log_level": "critical",
+        "EngineConfig.openvino.inference_num_threads": threads,
+        "Det.limit_type": "max",
+        "Det.limit_side_len": 1600,
+        "Det.model_type": ModelType.SMALL,
+        "Rec.ocr_version": OCRVersion.PPOCRV6,
+        "Rec.model_type": ModelType.MEDIUM,
+        "Rec.model_path": str(path),
+    }
+    for k in ("Det", "Cls", "Rec"):
+        params[f"{k}.engine_type"] = EngineType.OPENVINO
+    return RapidOCR(params=params)
+
+
+def fetch_second_model() -> bool:
+    """Per build_exe.bat: shkarkon modelin e mendimit te dyte (me kontroll SHA256) ne paketen rapidocr."""
+    if second_model_path():
+        print("Modeli i mendimit te dyte eshte gati.")
+        return True
+    try:
+        from rapidocr import RapidOCR
+        from rapidocr.utils.typings import EngineType, ModelType, OCRVersion
+        params = {"Global.log_level": "critical", "Rec.ocr_version": OCRVersion.PPOCRV6,
+                  "Rec.model_type": ModelType.MEDIUM}
+        for k in ("Det", "Cls", "Rec"):
+            params[f"{k}.engine_type"] = EngineType.OPENVINO
+        eng = RapidOCR(params=params)
+        # RapidOCR e ngarkon (dhe e shkarkon) modelin vetem ne leximin e pare.
+        eng(np.full((48, 320, 3), 255, np.uint8), use_det=False, use_cls=False, use_rec=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"KUJDES: modeli i mendimit te dyte s'u shkarkua ({e}). Programi punon edhe pa te.")
+    ok = second_model_path() is not None
+    print("Modeli i mendimit te dyte u shkarkua." if ok else "KUJDES: programi do te punoje pa mendimin e dyte.")
+    return ok
+
+
 def run_ocr(engine, img):
     """(tekstet, kutite, score-t, besueshmeria e cdo karakteri per cdo tekst ose None)."""
     _CONF.d = {}
     try:
-        res = engine(img)
+        # Menyrat jepen gjithmone: RapidOCR mban mend use_det/use_rec nga thirrja e meparshme.
+        res = engine(img, use_det=True, use_cls=True, use_rec=True)
         if res is None or res.txts is None or len(res.txts) == 0:
             return [], [], [], []
         return (list(res.txts), list(res.boxes), list(res.scores),
@@ -302,8 +363,10 @@ class Extractor:
     verify: bool = True
     min_digit: float = 0.75  # besueshmeria minimale e cdo shifre te numrit
     _hits: dict = field(default_factory=dict)
+    second_opinion: object = None  # funksion qe krijon motorin e mendimit te dyte (ose None)
     _edge: bool = False
     _vdig: list | None = None
+    _second: object = False  # False = ende pa u krijuar
 
     def _try(self, img, rect, _retry: bool = True):
         """OCR ne nje drejtkendesh te normalizuar te faqes."""
@@ -343,15 +406,35 @@ class Extractor:
             return self._try(img, (bx0 - g, by0 - g, bx1 + g, by1 + g), _retry=False)
         return num, score, (bx0, by0, bx1, by1), dconf
 
-    def _verify(self, img, box, expected):
-        """Lexim i dyte, i pavarur: zona e numrit e zmadhuar 2x."""
+    @staticmethod
+    def _zoom(img, box):
+        """Zona e numrit me pak hapesire perreth, e zmadhuar 2x."""
         H, W = img.shape[:2]
         bx0, by0, bx1, by1 = box
         pw, ph = (bx1 - bx0) * 0.25, (by1 - by0) * 0.6
         X0, Y0 = int(max(0, bx0 - pw) * W), int(max(0, by0 - ph) * H)
         X1, Y1 = int(min(1, bx1 + pw) * W), int(min(1, by1 + ph) * H)
-        crop = cv2.resize(img[Y0:Y1, X0:X1], None, fx=2, fy=2,
-                          interpolation=cv2.INTER_CUBIC)
+        return cv2.resize(img[Y0:Y1, X0:X1], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+
+    def _second_read(self, img, box, expected):
+        """Mendimi i dyte (model tjeter): (pajtohet?, numri qe lexoi), ose None kur s'ka model."""
+        if self._second is False:
+            self._second = self.second_opinion() if self.second_opinion else None
+        if self._second is None:
+            return None
+        texts, boxes, scores, _ = run_ocr(self._second, self._zoom(img, box))
+        hit = find_number(texts, boxes, scores)
+        if hit is None:
+            for t in texts:
+                m = BARE_RE.match(t) or BARE_RE.search(t.replace(" ", ""))
+                if m and _clean(m) == expected:
+                    return True, expected
+            return False, None
+        return hit[0] == expected, hit[0]
+
+    def _verify(self, img, box, expected):
+        """Lexim i dyte, i pavarur: zona e numrit e zmadhuar 2x."""
+        crop = self._zoom(img, box)
         texts, boxes, scores, confs = run_ocr(self.engine, crop)
         hit = find_number(texts, boxes, scores, confs)
         self._vdig = hit[3] if hit is not None and hit[0] == expected else None
@@ -417,6 +500,13 @@ class Extractor:
             if dconf < self.min_digit:
                 r.verified = False
                 r.error = f"një shifër e paqartë ({dconf:.2f})"
+            elif r.verified and dconf < SECOND_BELOW:
+                # Nje shifer jo plotesisht e qarte: pyet modelin e dyte (gabon ndryshe nga i pari).
+                second = self._second_read(img, box, num)
+                if second is not None and not second[0]:
+                    r.verified = False
+                    r.error = ("modeli i dytë e lexon ndryshe: " + second[1].rsplit("/", 1)[-1]
+                               if second[1] else "modeli i dytë s'e lexon dot numrin")
             if score < self.min_score:
                 r.verified = False
                 r.error = f"besueshmëri e ulët ({score:.2f})"
@@ -474,7 +564,8 @@ def _init_worker(threads, verify, min_score, rois=(), hits=None):
     global _EX
     cv2.setNumThreads(1)
     _EX = Extractor(make_engine(threads), rois=list(rois), _hits=dict(hits or {}),
-                    verify=verify, min_score=min_score)
+                    verify=verify, min_score=min_score,
+                    second_opinion=lambda: make_second_engine(threads))
 
 
 def _work(path: str) -> Result:

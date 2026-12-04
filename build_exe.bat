@@ -64,6 +64,11 @@ if not exist "%VIRTUAL_ENV%\Scripts\msvcp140.dll" (
     goto :err
 )
 
+REM Modeli i "mendimit te dyte" (PP-OCRv6 medium, 77 MB) shkarkohet nje here dhe futet ne program.
+REM Pa te programi punon njesoj, vetem pa kete kontroll shtese. Gjate punes s'shkarkohet asgje.
+echo Shkarkoj modelin e mendimit te dyte (77 MB, vetem tani gjate ndertimit) ...
+python -c "import pdf_rename as P; P.fetch_second_model()"
+
 echo [3/4] Ndertoj PdfRename.exe ...
 pyinstaller --noconfirm --clean --log-level WARN --windowed --name PdfRename ^
     --version-file "%SRC%\version_info.txt" ^

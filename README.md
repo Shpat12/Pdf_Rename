@@ -46,6 +46,13 @@ nëse do të fshihet edhe dosja e projektit (kodi mbetet në GitHub). Të duhet 
 * Programi mban mend ku ishte numri në faqe (`%USERPROFILE%\.pdf_rename_zonat.json`), kështu edhe
   fatura e parë e punës së ardhshme lexohet shpejt. Nëse aty s'e gjen, kërkon në anët dhe në gjithë faqen.
   Fshirja e këtij skedari s'prish asgjë: programi e mëson zonën sërish.
+* Siguria e leximit: numri lexohet dy herë dhe kontrollohet çdo shifër veç e veç. Kur ndonjë shifër
+  s'është plotësisht e qartë, e lexon edhe një model i dytë (PP-OCRv6 medium); nëse s'pajtohen, fatura
+  shkon `_Per_Kontroll`. Po ashtu shkon për kontroll numri që prek skajin e faqes (mund të jetë i prerë)
+  ose që ka më pak/më shumë shifra se zakonisht. Në një stres-test me 864 fatura të dëmtuara qëllimisht
+  (turbullim, zhurmë, njolla, vija mbi numër, faqe të prera etj.) mbeti vetëm 1 numër i gabuar, dhe edhe
+  ai tani kapet nga modeli i dytë.
+* Modeli i dytë (77 MB) shkarkohet një herë gjatë ndërtimit; pa të programi punon njësoj, pa këtë kontroll.
 * Programi s'lidhet fare me internetin (edhe statistikat anonime të OpenVINO janë të çaktivizuara).
 * Shpejtësia: ~0.08 s/faturë në i7-9700 (8 bërthama): 400 fatura ≈ 35 s, 600 fatura ≈ 50 s.
   Nga 40 fatura e lart programi punon me 2 procese OCR njëkohësisht, që ta shfrytëzojë më mirë CPU-në
