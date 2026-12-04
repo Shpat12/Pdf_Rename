@@ -1,0 +1,17 @@
+# Te dhenat qe shfaqen te PdfRename.exe -> klik i djathte -> Properties -> Details.
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=(1, 0, 0, 0), prodvers=(1, 0, 0, 0), mask=0x3f, flags=0x0,
+                    OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
+  kids=[
+    StringFileInfo([StringTable('040904B0', [
+      StringStruct('CompanyName', 'Shpat Abazi'),
+      StringStruct('FileDescription', 'PDF Rename - lexon numrin e fatures dhe krijon kopje'),
+      StringStruct('FileVersion', '1.0'),
+      StringStruct('InternalName', 'PdfRename'),
+      StringStruct('LegalCopyright', 'Krijuar nga Shpat Abazi'),
+      StringStruct('OriginalFilename', 'PdfRename.exe'),
+      StringStruct('ProductName', 'PDF Rename'),
+      StringStruct('ProductVersion', '1.0')])]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)

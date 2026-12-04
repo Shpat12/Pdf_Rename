@@ -59,6 +59,7 @@ nëse do të fshihet edhe dosja e projektit (kodi mbetet në GitHub). Të duhet 
 | `pdf_rename.py` | leximi i numrit dhe kopjimi (mund të përdoret edhe nga rreshti i komandës) |
 | `build_exe.bat` | ndërton `PdfRename.exe` |
 | `requirements.txt` | paketat Python |
+| `version_info.txt` | emri, versioni dhe autori te vetitë e `PdfRename.exe` (Properties → Details) |
 | `tests\test_find_number.py` | test i shpejtë i leximit të numrit: `python tests\test_find_number.py` -> `OK` |
 
 Pa `.exe`, nga rreshti i komandës:
@@ -66,3 +67,7 @@ Pa `.exe`, nga rreshti i komandës:
 ```bash
 python pdf_rename.py C:\Faturat
 ```
+
+---
+
+Krijuar nga Shpat Abazi · v1.0

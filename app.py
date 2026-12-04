@@ -38,6 +38,8 @@ except Exception:  # noqa: BLE001
     _DND_BASES = ()
 
 APP_NAME = "PDF Rename"
+APP_VERSION = "1.0"
+AUTHOR = "Shpat Abazi"
 SETTINGS = Path.home() / ".pdf_rename_app.json"
 
 # Ngjyrat (e celet, e erret)
@@ -255,8 +257,10 @@ class App(ctk.CTk, *_DND_BASES):
         ctk.CTkButton(foot, text="Hap dosjen e kopjeve", command=self._open_out, **sec).pack(side="left")
         ctk.CTkButton(foot, text="Hap raportin (CSV)", command=self._open_report, **sec).pack(side="left",
                                                                                             padx=10)
-        ctk.CTkLabel(foot, text="OCR: PP-OCRv6 small · OpenVINO (CPU) · pa internet",
-                     text_color=MUTED).pack(side="right")
+        ctk.CTkLabel(foot, text=f"Krijuar nga {AUTHOR} · v{APP_VERSION}", text_color=MUTED,
+                     font=ctk.CTkFont(size=12, weight="bold")).pack(side="right")
+        ctk.CTkLabel(foot, text="OCR: PP-OCRv6 small · OpenVINO (CPU) · pa internet  ·",
+                     text_color=MUTED).pack(side="right", padx=(0, 6))
 
     def _style_table(self):
         c = TABLE[ctk.get_appearance_mode()]

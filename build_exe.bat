@@ -66,6 +66,7 @@ if not exist "%VIRTUAL_ENV%\Scripts\msvcp140.dll" (
 
 echo [3/4] Ndertoj PdfRename.exe ...
 pyinstaller --noconfirm --clean --log-level WARN --windowed --name PdfRename ^
+    --version-file "%SRC%\version_info.txt" ^
     --distpath "%PARENT%" --workpath "%TMPB%\build" --specpath "%TMPB%" ^
     --collect-all rapidocr --collect-all openvino --collect-data customtkinter ^
     --collect-all tkinterdnd2 ^
