@@ -64,6 +64,11 @@ if not exist "%VIRTUAL_ENV%\Scripts\msvcp140.dll" (
     goto :err
 )
 
+REM Python-i i venv-it nis nga python.exe i instalimit baze, jo nga Scripts\: DLL-te e msvc-runtime nuk gjenden
+REM nga pymupdf/openvino as ne kete skript, as ne nenprocesin e PyInstaller-it (qe i importon per t'i mbledhur).
+REM Skedari .pth e shton Scripts\ ne kerkimin e DLL-ve ne cdo nisje te Python-it te ketij mjedisi te perkohshem.
+>"%VIRTUAL_ENV%\Lib\site-packages\msvc_dlls.pth" echo import os,sys; os.add_dll_directory(os.path.join(sys.prefix,"Scripts"))
+
 REM Modeli i "mendimit te dyte" (PP-OCRv6 medium, 77 MB) shkarkohet nje here dhe futet ne program.
 REM Pa te programi punon njesoj, vetem pa kete kontroll shtese. Gjate punes s'shkarkohet asgje.
 echo Shkarkoj modelin e mendimit te dyte (77 MB, vetem tani gjate ndertimit) ...
