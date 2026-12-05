@@ -747,7 +747,35 @@ def plan_workers(n_files: int):
     if ncpu < 4 or n_files < MULTI_MIN_FILES:
         return 1, ncpu
     w = min(n_files, max(2, ncpu // 8))
+    # Cdo proces OCR mban ~1 GB (dy modelet + faqja): ne PC me pak RAM nje proces mjafton (s'e fut ne swap).
+    ram = total_ram_gb()
+    if ram:
+        w = max(1, min(w, int(ram // RAM_PER_PROCESS_GB)))
     return w, max(1, min(ncpu, 2 * ncpu // w))
+
+
+RAM_PER_PROCESS_GB = 3.0  # 4 GB -> 1 proces, 8 GB -> 2 procese
+
+
+def total_ram_gb() -> float | None:
+    """RAM-i total i PC-se ne GB, ose None kur s'dihet."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class _MS(ctypes.Structure):
+                _fields_ = [("len", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
+                            ("avail", ctypes.c_ulonglong), ("tpf", ctypes.c_ulonglong),
+                            ("apf", ctypes.c_ulonglong), ("tv", ctypes.c_ulonglong), ("av", ctypes.c_ulonglong),
+                            ("ext", ctypes.c_ulonglong)]
+            st = _MS()
+            st.len = ctypes.sizeof(st)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+                return st.total / 2**30
+            return None
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+    except Exception:  # noqa: BLE001
+        return None
 
 
 MULTI_MIN_FILES = 40

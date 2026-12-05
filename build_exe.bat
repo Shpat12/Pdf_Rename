@@ -67,7 +67,15 @@ if not exist "%VIRTUAL_ENV%\Scripts\msvcp140.dll" (
 REM Modeli i "mendimit te dyte" (PP-OCRv6 medium, 77 MB) shkarkohet nje here dhe futet ne program.
 REM Pa te programi punon njesoj, vetem pa kete kontroll shtese. Gjate punes s'shkarkohet asgje.
 echo Shkarkoj modelin e mendimit te dyte (77 MB, vetem tani gjate ndertimit) ...
-python -c "import pdf_rename as P; P.fetch_second_model()"
+REM os.add_dll_directory: Python 3.8+ nuk i kerkon DLL-te e varura te pymupdf ne PATH, vetem aty ku i thuhet.
+python -c "import os,sys; os.add_dll_directory(os.path.join(sys.prefix,'Scripts')); import pdf_rename as P; sys.exit(0 if P.fetch_second_model() else 1)"
+if errorlevel 1 (
+    echo.
+    echo KUJDES: modeli i dyte NUK u fut. Programi do te punonte pa kete kontroll sigurie.
+    echo Kontrollo internetin dhe nise perseri, ose vazhdo pa te vetem nese e di c po bej.
+    choice /c PJ /n /m "Vazhdoj pa modelin e dyte? [P = po / J = jo, ndalo] "
+    if errorlevel 2 goto :err
+)
 
 echo [3/4] Ndertoj PdfRename.exe ...
 pyinstaller --noconfirm --clean --log-level WARN --windowed --name PdfRename ^

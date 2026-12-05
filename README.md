@@ -61,11 +61,13 @@ nëse do të fshihet edhe dosja e projektit (kodi mbetet në GitHub). Të duhet 
 * Kopjimi është i sigurt: kopja shkruhet si skedar i përkohshëm dhe merr emrin vetëm kur është e plotë;
   nëse ikën korrenti s'mbetet kurrë një PDF gjysmë e kopjuar. Disku plot ose `raporti.csv` i hapur në
   Excel s'e ndalin punën (raporti shkruhet si `raporti (2).csv`).
-* Modeli i dytë (77 MB) shkarkohet një herë gjatë ndërtimit; pa të programi punon njësoj, pa këtë kontroll.
+* Modeli i dytë (77 MB) shkarkohet një herë gjatë ndërtimit; pa të programi punon njësoj, pa këtë kontroll
+  (`build_exe.bat` e thotë qartë nëse modeli s'u fut dhe pyet para se të vazhdojë).
 * Programi s'lidhet fare me internetin (edhe statistikat anonime të OpenVINO janë të çaktivizuara).
 * Shpejtësia: ~0.08 s/faturë në i7-9700 (8 bërthama): 400 fatura ≈ 35 s, 600 fatura ≈ 50 s.
   Nga 40 fatura e lart programi punon me 2 procese OCR njëkohësisht, që ta shfrytëzojë më mirë CPU-në
-  (sidomos në laptopë si i5-1235U). Në laptop: lidhe me korrent dhe zgjidh modin e energjisë
+  (sidomos në laptopë si i5-1235U); në PC me më pak se 6 GB RAM punon me 1 proces (~1 GB RAM).
+  Në laptop: lidhe me korrent dhe zgjidh modin e energjisë
   **Best performance** (Settings → System → Power).
 
 ## Skedarët

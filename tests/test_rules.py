@@ -141,6 +141,21 @@ def test_second_model_missing():
     assert ex._second_read(None, (0, 0, 1, 1), "1-2/0274807") is None
 
 
+def test_workers_follow_ram():
+    # PC me 4 GB RAM: nje proces OCR (s'e fut ne swap); me 8+ GB: 2 procese.
+    real_ram, real_cpu = P.total_ram_gb, P.os.cpu_count
+    P.os.cpu_count = lambda: 16
+    try:
+        for ram, expect in [(4, 1), (8, 2), (16, 2), (None, 2)]:
+            P.total_ram_gb = lambda r=ram: r
+            assert P.plan_workers(500)[0] == expect, (ram, P.plan_workers(500))
+        P.total_ram_gb = lambda: 4
+        assert P.plan_workers(500)[1] >= 8  # me 1 proces perdoren thread-et e CPU-se
+    finally:
+        P.total_ram_gb, P.os.cpu_count = real_ram, real_cpu
+    assert (P.total_ram_gb() or 1) > 0
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
